@@ -165,7 +165,7 @@ func (p *publicizer) report(r *Report) {
 		p.attrs(d.Identity)
 		for i := range d.Capabilities {
 			c := &d.Capabilities[i]
-			c.Value = p.value(c.Value, c.Values)
+			c.Value = p.value(c.Key, c.Value, c.Values)
 		}
 	}
 	enums := map[string][]string{}
@@ -176,11 +176,11 @@ func (p *publicizer) report(r *Report) {
 	}
 	if rc := r.Recording; rc != nil {
 		for i := range rc.Baseline {
-			rc.Baseline[i].Value = p.value(rc.Baseline[i].Value, enums[rc.Baseline[i].Key])
+			rc.Baseline[i].Value = p.value(rc.Baseline[i].Key, rc.Baseline[i].Value, enums[rc.Baseline[i].Key])
 		}
 		for i := range rc.Changes {
 			c := &rc.Changes[i]
-			c.From, c.To = p.value(c.From, enums[c.Key]), p.value(c.To, enums[c.Key])
+			c.From, c.To = p.value(c.Key, c.From, enums[c.Key]), p.value(c.Key, c.To, enums[c.Key])
 		}
 	}
 
@@ -259,13 +259,20 @@ func (p *publicizer) attrs(as []Attr) {
 	}
 }
 
-// value is a current value's public form: kept when it is plain or one
-// of the enumeration's values, hashed otherwise.
-func (p *publicizer) value(v string, enum []string) string {
+// value is a device value's public form. A device's values are what an
+// onboarding report is for, so a value stays unless its key names an
+// identifier (a name, a serial, a network: the last segment of the key,
+// "Cooking.Hood.Setting.Name" → "name") and it is not plain or one of the
+// enumeration's values. The free-text scrubber runs over it afterwards,
+// so a known identifier, an address or a URL in it is hashed anyway.
+func (p *publicizer) value(key, v string, enum []string) string {
 	if plainValue(v) || slices.Contains(enum, v) || v == Redacted {
 		return v
 	}
-	return p.token("v", v)
+	if class, isID := identifierClasses[strings.ToLower(lastKey(key))]; isID {
+		return p.token(class, v)
+	}
+	return v
 }
 
 // plainValue reports a value that is a number, a boolean or a duration.

@@ -87,6 +87,11 @@ section labels through `Options.Translations`.
 | `GET /api/events` | SSE, `update` events carrying `{health, snapshot}` |
 | `POST /api/write` | `{"device", "key", "value"}`, `application/json`, same-origin only |
 | `GET /i18n/<lang>.json` | built-in + bridge bundle |
+| `GET /api/reports` | report heads, running recordings, issue repository (with `Options.Reports`) |
+| `GET /api/reports/{id}` | `{report, issue, issue_url, issue_inline}` |
+| `GET /api/reports/{id}/{file}` | download: `full.json`, `public.json`, `public.md` |
+| `POST /api/reports` | `{"kind": "device", "device"}`: cut a device profile (with `Options.Onboarding`), same-origin JSON |
+| `POST /api/recordings` | `{"device"}`: start a learn recording; `/{id}/mark` `{"text", "note"}`, `/{id}/stop` |
 
 ## Diagnostic reports
 
