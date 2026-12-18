@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -204,7 +205,12 @@ func TestPublicValueRules(t *testing.T) {
 			{Key: "Power", Type: "int", Value: "47", Coverage: CoverageGeneric},
 		},
 	}
-	r.Recording = &Recording{Changes: []Change{{Key: "VentingLevel", From: "FanOff", To: "FanStage01"}, {Key: "Name", From: "a-name", To: "b-name"}}}
+	r.Recording = &Recording{Changes: []Change{
+		{Key: "VentingLevel", From: "FanOff", To: "FanStage01"},
+		{Key: "Name", From: "a-name", To: "b-name"},
+		{Key: "Cooking.Hood.Program", From: "Venting", To: "Automatic"},
+		{Key: "Network.SSID", From: "MyHomeWifi", To: "Other " + "10.1.2.3"},
+	}}
 	p := r.Public()
 	id := map[string]string{}
 	for _, a := range p.Device.Identity {
@@ -221,7 +227,7 @@ func TestPublicValueRules(t *testing.T) {
 		t.Errorf("capability values: %+v", caps)
 	}
 	ch := p.Recording.Changes
-	if ch[0].To != "FanStage01" || ch[1].To == "b-name" {
+	if ch[0].To != "FanStage01" || ch[1].To == "b-name" || ch[2].To != "Automatic" || ch[3].From == "MyHomeWifi" || strings.Contains(ch[3].To, "10.1.2.3") {
 		t.Errorf("recording changes: %+v", ch)
 	}
 }
@@ -651,5 +657,82 @@ func TestCatalogOverride(t *testing.T) {
 				t.Errorf("entry %s has an incomplete step", code)
 			}
 		}
+	}
+}
+
+func TestRecordingsInStore(t *testing.T) {
+	f := newFixture(t, Options{})
+	var fed *Recorder
+	var stopped atomic.Int32
+	watch := func(_ context.Context, rec *Recorder) ([]Attr, time.Duration, func(), error) {
+		fed = rec
+		return []Attr{{Key: "Power", Value: "0"}}, 2 * time.Second, func() { stopped.Add(1) }, nil
+	}
+	id, err := f.store.StartRecording(context.Background(), Begin{Subject: "pump"}, 50*time.Millisecond, watch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fed.Change("Power", "0", "47")
+	if err := f.store.MarkRecording(id, "  "+strings.Repeat("ä", MaxMarkChars+10), "note"); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.store.Recordings(); len(got) != 1 || got[0].Changes != 1 || got[0].Marks != 1 || got[0].LimitMS != 50 {
+		t.Errorf("running: %+v", got)
+	}
+	// The limit ends it: the timer's goroutine keeps the report.
+	deadline := time.Now().Add(5 * time.Second)
+	for len(f.store.List(KindRecording)) == 0 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	r, err := f.store.Get(id)
+	if err != nil || r.Recording.Stopped != "limit" || r.Recording.IntervalMS != 2000 || len(r.Recording.Baseline) != 1 || stopped.Load() != 1 {
+		t.Fatalf("limited recording: %+v %v stopped=%d", r, err, stopped.Load())
+	}
+	if n := len([]rune(r.Recording.Marks[0].Text)); n != MaxMarkChars {
+		t.Errorf("mark not clipped: %d", n)
+	}
+	if err := f.store.MarkRecording(id, "x", ""); !errors.Is(err, ErrNoRecording) {
+		t.Errorf("mark after end: %v", err)
+	}
+	if _, err := f.store.StopRecording(id, "user"); !errors.Is(err, ErrNoRecording) {
+		t.Errorf("stop after end: %v", err)
+	}
+
+	// A failing watch keeps a failed report and runs nothing.
+	if _, err := f.store.StartRecording(context.Background(), Begin{Subject: "pump"}, 0, func(context.Context, *Recorder) ([]Attr, time.Duration, func(), error) {
+		return nil, 0, nil, errors.New("offline")
+	}); err == nil || len(f.store.Recordings()) != 0 {
+		t.Errorf("failed watch: %v", err)
+	}
+	if got := f.store.List(KindRecording); len(got) != 2 || got[0].Outcome != OutcomeFailed {
+		t.Errorf("failed recording not kept: %+v", got)
+	}
+
+	// The bound, and StopAll.
+	for range MaxRecordings {
+		if _, err := f.store.StartRecording(context.Background(), Begin{Subject: "pump"}, time.Hour, watch); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := f.store.StartRecording(context.Background(), Begin{Subject: "pump"}, 0, watch); !errors.Is(err, ErrTooManyRecordings) {
+		t.Errorf("bound: %v", err)
+	}
+	f.store.StopAll("shutdown")
+	if len(f.store.Recordings()) != 0 {
+		t.Error("StopAll left recordings")
+	}
+
+	// Stopped while the watch starts: the feed is stopped once it exists.
+	var startedID string
+	slowStops := 0
+	_, err = f.store.StartRecording(context.Background(), Begin{Subject: "pump"}, 0, func(_ context.Context, rec *Recorder) ([]Attr, time.Duration, func(), error) {
+		startedID = rec.ID()
+		if _, err := f.store.StopRecording(startedID, "user"); err != nil {
+			t.Error(err)
+		}
+		return nil, 0, func() { slowStops++ }, nil
+	})
+	if err != nil || slowStops != 1 {
+		t.Errorf("stop during watch: %v stops=%d", err, slowStops)
 	}
 }

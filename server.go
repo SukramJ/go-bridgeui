@@ -18,6 +18,8 @@ import (
 	"net/url"
 	"strconv"
 	"time"
+
+	"github.com/SukramJ/go-bridgeui/diagreport"
 )
 
 // staticFS holds the compiled single-page app. It is hand-written
@@ -58,6 +60,13 @@ type Options struct {
 	// HealthProbe makes GET /api/health answer 503 unless the status is
 	// "ok", so it works as a readiness probe.
 	HealthProbe bool
+	// Reports enables the diagnostics page and its routes: the reports
+	// the bridge keeps, their downloads and issue links (the issue
+	// repository is the store's [diagreport.Bridge.Repository]).
+	Reports *diagreport.Store
+	// Onboarding adds the device actions of the diagnostics page: a
+	// device profile and a learn recording. It needs Reports.
+	Onboarding Onboarding
 	// Translations extend and override the built-in bundles, per language
 	// ("en", "de"): the bridge's section, group, tile and status labels.
 	// [LoadTranslations] reads them from embedded JSON files.
@@ -109,6 +118,9 @@ func (s *Server) routes() *http.ServeMux {
 	// read-only and pose no CSRF risk.
 	mux.Handle("POST /api/write", s.requireSameOriginJSON(http.HandlerFunc(s.handleWrite)))
 	mux.HandleFunc("GET /api/events", s.handleEvents)
+	if s.cfg.Reports != nil {
+		s.reportRoutes(mux)
+	}
 	if s.cfg.Routes != nil {
 		s.cfg.Routes(mux)
 	}

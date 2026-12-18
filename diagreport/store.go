@@ -80,6 +80,9 @@ type Store struct {
 	mu    sync.Mutex
 	heads []Summary          // every kept report's head
 	mem   map[string]*Report // the reports, when Dir is empty
+
+	recMu sync.Mutex
+	recs  map[string]*activeRecording // running learn recordings by id
 }
 
 // Open returns a store, reading the reports kept in opts.Dir.
@@ -87,7 +90,7 @@ func Open(opts Options) (*Store, error) {
 	s := &Store{
 		opts: opts, bridge: opts.Bridge, catalog: opts.Catalog.merged(),
 		keepN: cmp.Or(opts.Keep, DefaultKeep), maxBytes: cmp.Or(opts.MaxBytes, DefaultMaxBytes),
-		log: opts.Logger, mem: map[string]*Report{},
+		log: opts.Logger, mem: map[string]*Report{}, recs: map[string]*activeRecording{},
 	}
 	if s.log == nil {
 		s.log = slog.Default()
@@ -125,6 +128,9 @@ func Open(opts Options) (*Store, error) {
 
 // validID is a report id as [newID] makes it.
 var validID = regexp.MustCompile(`^[a-z]{1,16}-[0-9a-f]{16}$`)
+
+// Bridge names the software the store records for.
+func (s *Store) Bridge() Bridge { return s.bridge }
 
 // Catalog is the store's catalog: the common codes and the bridge's.
 func (s *Store) Catalog() Catalog { return s.catalog }

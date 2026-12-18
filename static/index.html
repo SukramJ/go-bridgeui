@@ -32,6 +32,7 @@
           <a href="#sec-status" class="nav-item active" data-target="sec-status" data-i18n="nav.status">Status</a>
           <!-- data sections are inserted here -->
           <a href="#sec-control" class="nav-item" data-target="sec-control" data-i18n="nav.control" id="nav-control">Control</a>
+          <a href="#sec-diag" class="nav-item" data-target="sec-diag" data-i18n="nav.diag" id="nav-diag" hidden>Diagnostics</a>
           <a href="#sec-system" class="nav-item" data-target="sec-system" data-i18n="nav.system">System</a>
         </nav>
         <div class="sidebar-foot">
@@ -84,6 +85,35 @@
           <div class="card">
             <div id="control-list" class="control-list"></div>
           </div>
+        </section>
+
+        <!-- Diagnostics: shown when the bridge keeps reports (GET api/reports) -->
+        <section id="sec-diag" class="section" hidden>
+          <h2 class="section-title" data-i18n="section.diag">Diagnostics</h2>
+          <p class="muted hint" data-i18n="diag.hint">Every problem leaves a report: what happened, what it means and what to try. Its public version goes into an issue as it is — without passwords, and with addresses, serials and names replaced.</p>
+          <div class="card" id="diag-onboarding" hidden>
+            <h3 class="card-title" data-i18n="diag.onboardingTitle">Device support</h3>
+            <p class="muted hint" data-i18n="diag.onboardingHint">A device is not or only partly supported? Create its profile and send it with a device support request. A recording adds what the device reports while you operate it on the device or in the manufacturer's app.</p>
+            <div class="diag-actions">
+              <button class="btn" type="button" id="diag-profile" data-i18n="diag.profile">Create device profile</button>
+              <button class="btn" type="button" id="diag-record" data-i18n="diag.recordStart">Start recording</button>
+            </div>
+            <div id="diag-recording" class="diag-recording" hidden>
+              <div class="diag-rec-status"><span class="dot err"></span> <span id="diag-rec-status"></span></div>
+              <p class="muted hint" data-i18n="diag.recordHint">Operate the device now. Before each action, note what you do; afterwards, what you saw or heard that the bridge cannot see (speed, sound, power draw).</p>
+              <div class="diag-mark">
+                <input id="diag-mark-text" type="text" maxlength="500" />
+                <input id="diag-mark-note" type="text" maxlength="500" />
+                <button class="btn" type="button" id="diag-mark-add" data-i18n="diag.markAdd">Add note</button>
+                <button class="ghost-btn" type="button" id="diag-record-stop" data-i18n="diag.recordStop">Stop recording</button>
+              </div>
+            </div>
+          </div>
+          <div class="card spaced">
+            <h3 class="card-title" data-i18n="diag.reportsTitle">Reports</h3>
+            <div id="diag-list" class="table-wrap"></div>
+          </div>
+          <div class="card spaced" id="diag-detail" hidden></div>
         </section>
 
         <!-- System / config -->

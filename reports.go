@@ -1,0 +1,228 @@
+// SPDX-License-Identifier: MIT
+// Copyright (C) 2026 SukramJ
+
+package bridgeui
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"net/http"
+	"time"
+
+	"github.com/SukramJ/go-bridgeui/diagreport"
+)
+
+// Onboarding is what a bridge offers to integrate a new or partly
+// supported device; [Options.Onboarding] nil hides the device actions of
+// the diagnostics page. Both methods class an unknown device with
+// [ErrUnknownDevice].
+type Onboarding interface {
+	// DeviceProfile reads device's profile: its model, whether the bridge
+	// curates the model, and every capability with its current value and
+	// coverage. ctx carries the report's recorder.
+	DeviceProfile(ctx context.Context, device string) (model string, profile diagreport.DeviceProfile, err error)
+	// Watch feeds device's changes into a learn recording; see
+	// [diagreport.Watch].
+	Watch(ctx context.Context, device string, rec *diagreport.Recorder) (baseline []diagreport.Attr, interval time.Duration, stop func(), err error)
+}
+
+// reportsView is GET /api/reports.
+type reportsView struct {
+	Repository string                       `json:"repository,omitempty"`
+	Onboarding bool                         `json:"onboarding"`
+	Reports    []diagreport.Summary         `json:"reports"`
+	Recordings []diagreport.ActiveRecording `json:"recordings"`
+}
+
+// reportView is GET /api/reports/{id}: the full report, and the issue text
+// and URL prepared, so the page can copy the text in the click.
+type reportView struct {
+	Report      *diagreport.Report `json:"report"`
+	Issue       string             `json:"issue"`
+	IssueURL    string             `json:"issue_url,omitempty"`
+	IssueInline bool               `json:"issue_inline"`
+}
+
+type reportRequest struct {
+	Kind   diagreport.Kind `json:"kind"`
+	Device string          `json:"device"`
+}
+
+type markRequest struct {
+	Text string `json:"text"`
+	Note string `json:"note"`
+}
+
+// reportRoutes registers the diagnostic-report routes.
+func (s *Server) reportRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/reports", s.handleReports)
+	mux.HandleFunc("GET /api/reports/{id}", s.handleReport)
+	mux.HandleFunc("GET /api/reports/{id}/{file}", s.handleReportFile)
+	mux.Handle("POST /api/reports", s.requireSameOriginJSON(http.HandlerFunc(s.handleReportCreate)))
+	mux.Handle("POST /api/recordings", s.requireSameOriginJSON(http.HandlerFunc(s.handleRecordingStart)))
+	mux.Handle("POST /api/recordings/{id}/mark", s.requireSameOriginJSON(http.HandlerFunc(s.handleRecordingMark)))
+	mux.Handle("POST /api/recordings/{id}/stop", s.requireSameOriginJSON(http.HandlerFunc(s.handleRecordingStop)))
+}
+
+func (s *Server) handleReports(w http.ResponseWriter, _ *http.Request) {
+	st := s.cfg.Reports
+	s.writeJSON(w, http.StatusOK, reportsView{
+		Repository: st.Bridge().Repository,
+		Onboarding: s.cfg.Onboarding != nil,
+		Reports:    st.List(""),
+		Recordings: st.Recordings(),
+	})
+}
+
+func (s *Server) report(w http.ResponseWriter, id string) *diagreport.Report {
+	r, err := s.cfg.Reports.Get(id)
+	if errors.Is(err, diagreport.ErrNotFound) {
+		s.writeError(w, http.StatusNotFound, "no such report")
+		return nil
+	}
+	if err != nil {
+		s.log.Warn("web.report_read_failed", slog.String("id", id), slog.String("err", err.Error()))
+		s.writeError(w, http.StatusInternalServerError, "report unreadable")
+		return nil
+	}
+	return r
+}
+
+func (s *Server) handleReport(w http.ResponseWriter, r *http.Request) {
+	rep := s.report(w, r.PathValue("id"))
+	if rep == nil {
+		return
+	}
+	v := reportView{Report: rep, Issue: rep.Issue()}
+	if repo := s.cfg.Reports.Bridge().Repository; repo != "" {
+		v.IssueURL, v.IssueInline = rep.IssueURL(repo)
+	}
+	s.writeJSON(w, http.StatusOK, v)
+}
+
+// handleReportFile serves a report as a download: full.json, public.json
+// or public.md.
+func (s *Server) handleReportFile(w http.ResponseWriter, r *http.Request) {
+	file := r.PathValue("file")
+	if file != "full.json" && file != "public.json" && file != "public.md" {
+		s.writeError(w, http.StatusNotFound, "no such file")
+		return
+	}
+	rep := s.report(w, r.PathValue("id"))
+	if rep == nil {
+		return
+	}
+	var body []byte
+	ctype := "application/json; charset=utf-8"
+	switch file {
+	case "full.json":
+		body, _ = rep.JSON(diagreport.Full)
+	case "public.json":
+		body, _ = rep.JSON(diagreport.Public)
+	default:
+		body, ctype = []byte(rep.Markdown(diagreport.Public)), "text/markdown; charset=utf-8"
+	}
+	// The id is validated by the store: lower-case letters, hex digits
+	// and one hyphen; file is one of three names.
+	name := rep.ID + "-" + file
+	w.Header().Set("Content-Type", ctype)
+	w.Header().Set("Content-Disposition", `attachment; filename="`+name+`"`)
+	w.Header().Set("Cache-Control", "no-store")
+	// An attachment of a fixed JSON or Markdown type, with nosniff from
+	// the security headers: the browser saves it, it renders nothing.
+	_, _ = w.Write(body) //nolint:gosec // G705: see above
+}
+
+func (s *Server) decode(w http.ResponseWriter, r *http.Request, v any) bool {
+	_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(writeBodyTimeout))
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(v); err != nil {
+		s.writeError(w, http.StatusBadRequest, "invalid JSON body: "+err.Error())
+		return false
+	}
+	return true
+}
+
+// handleReportCreate cuts a report on request: a device profile.
+func (s *Server) handleReportCreate(w http.ResponseWriter, r *http.Request) {
+	var req reportRequest
+	if !s.decode(w, r, &req) {
+		return
+	}
+	if req.Kind != diagreport.KindDevice {
+		s.writeError(w, http.StatusBadRequest, "only kind \"device\" is cut on request")
+		return
+	}
+	if s.cfg.Onboarding == nil {
+		s.writeError(w, http.StatusNotFound, "the bridge offers no device profiles")
+		return
+	}
+	rec := s.cfg.Reports.Begin(diagreport.KindDevice, diagreport.Begin{Subject: req.Device, Trigger: "request", KeepLog: true})
+	rec.Identify("device", req.Device)
+	model, profile, err := s.cfg.Onboarding.DeviceProfile(rec.Context(r.Context()), req.Device)
+	rec.SetModel(model)
+	if err == nil {
+		rec.SetDevice(profile)
+	}
+	rep := rec.Finish(err)
+	if errors.Is(err, ErrUnknownDevice) {
+		s.writeError(w, http.StatusNotFound, err.Error())
+		return
+	}
+	s.writeJSON(w, http.StatusOK, map[string]string{"id": rep.ID})
+}
+
+func (s *Server) handleRecordingStart(w http.ResponseWriter, r *http.Request) {
+	var req reportRequest
+	if !s.decode(w, r, &req) {
+		return
+	}
+	if s.cfg.Onboarding == nil {
+		s.writeError(w, http.StatusNotFound, "the bridge offers no recordings")
+		return
+	}
+	ob := s.cfg.Onboarding
+	id, err := s.cfg.Reports.StartRecording(r.Context(), diagreport.Begin{Subject: req.Device}, 0,
+		func(ctx context.Context, rec *diagreport.Recorder) ([]diagreport.Attr, time.Duration, func(), error) {
+			return ob.Watch(ctx, req.Device, rec)
+		})
+	switch {
+	case err == nil:
+		s.writeJSON(w, http.StatusOK, map[string]string{"id": id})
+	case errors.Is(err, ErrUnknownDevice):
+		s.writeError(w, http.StatusNotFound, err.Error())
+	case errors.Is(err, diagreport.ErrTooManyRecordings):
+		s.writeError(w, http.StatusConflict, err.Error())
+	case errors.Is(err, ErrNotReady):
+		s.writeError(w, http.StatusServiceUnavailable, err.Error())
+	default:
+		s.log.Warn("web.recording_failed", slog.String("device", req.Device), slog.String("err", err.Error()))
+		s.writeError(w, http.StatusBadGateway, "recording failed")
+	}
+}
+
+func (s *Server) handleRecordingMark(w http.ResponseWriter, r *http.Request) {
+	var req markRequest
+	if !s.decode(w, r, &req) {
+		return
+	}
+	if req.Text == "" {
+		s.writeError(w, http.StatusBadRequest, "missing 'text'")
+		return
+	}
+	if err := s.cfg.Reports.MarkRecording(r.PathValue("id"), req.Text, req.Note); err != nil {
+		s.writeError(w, http.StatusNotFound, err.Error())
+		return
+	}
+	s.writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *Server) handleRecordingStop(w http.ResponseWriter, r *http.Request) {
+	rep, err := s.cfg.Reports.StopRecording(r.PathValue("id"), "user")
+	if err != nil {
+		s.writeError(w, http.StatusNotFound, err.Error())
+		return
+	}
+	s.writeJSON(w, http.StatusOK, map[string]string{"id": rep.ID})
+}

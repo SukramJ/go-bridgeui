@@ -95,6 +95,7 @@ async function init() {
     /* non-critical */
   }
   connectSSE();
+  initDiag();
 }
 
 // applyLayout brands the page and builds the data sections and their
@@ -194,6 +195,8 @@ function render(view) {
   renderTables(dev);
   hideEmptySections();
   renderControls(dev);
+  renderDiag();
+  loadDiag(false);
   document.getElementById("footer-app").textContent = tf("footer.app", { brand: LAYOUT.brand });
   document.getElementById("last-update").textContent =
     t("footer.updated") + new Date().toLocaleTimeString(LOCALE);
@@ -688,6 +691,264 @@ async function writeValue(it, value) {
     toast(tf("toast.set", { key: it.name || it.key, value: displayValue(it.key, value) }), "ok");
   } catch (e) {
     toast(t("toast.errorPrefix") + e.message, "err");
+  }
+}
+
+// ---------- diagnostics ----------
+// The diagnostics section lists the bridge's reports (GET api/reports; a
+// 404 means the bridge keeps none and the section stays hidden), opens one
+// with its diagnosis and issue actions, and — when the bridge offers
+// onboarding — cuts a device profile or runs a learn recording of the
+// selected device.
+let DIAG = null; // the last GET api/reports, null while unknown or off
+let diagOpen = null; // the open report's view: {report, issue, issue_url, issue_inline}
+let diagLoadedAt = 0;
+let diagLoading = false;
+
+function initDiag() {
+  document.getElementById("diag-mark-text").placeholder = t("diag.markText");
+  document.getElementById("diag-mark-note").placeholder = t("diag.markNote");
+  document.getElementById("diag-profile").addEventListener("click", createProfile);
+  document.getElementById("diag-record").addEventListener("click", startRecording);
+  document.getElementById("diag-mark-add").addEventListener("click", addMark);
+  document.getElementById("diag-mark-text").addEventListener("keydown", (ev) => {
+    if (ev.key === "Enter") addMark();
+  });
+  document.getElementById("diag-record-stop").addEventListener("click", stopRecording);
+  loadDiag(true);
+}
+
+// loadDiag refreshes the list, at most every five seconds unless forced.
+async function loadDiag(force) {
+  if (diagLoading || (!force && Date.now() - diagLoadedAt < 5000)) return;
+  diagLoading = true;
+  diagLoadedAt = Date.now();
+  try {
+    const res = await fetch("api/reports");
+    if (res.status === 404) {
+      DIAG = null;
+    } else if (res.ok) {
+      DIAG = await res.json();
+    }
+  } catch (e) {
+    /* keep the last list */
+  } finally {
+    diagLoading = false;
+  }
+  renderDiag();
+}
+
+// diagText is a code's, step's or kind's translation, else the report's
+// English default.
+function diagText(prefix, id, fallback) {
+  const key = prefix + id;
+  return key in I18N ? I18N[key] : fallback || id;
+}
+
+const RESPONSIBILITY_TONES = { none: "badge-ok", user: "badge-warn", environment: "badge-warn", device: "badge-warn", vendor: "badge-warn", bridge: "badge-err" };
+
+function renderDiag() {
+  const on = !!DIAG;
+  document.getElementById("sec-diag").hidden = !on;
+  document.getElementById("nav-diag").hidden = !on;
+  if (!on) return;
+
+  const rec = (DIAG.recordings || []).find((r) => r.subject === selected) || null;
+  document.getElementById("diag-onboarding").hidden = !(DIAG.onboarding && selected);
+  document.getElementById("diag-record").hidden = !!rec;
+  document.getElementById("diag-recording").hidden = !rec;
+  if (rec) {
+    const left = Math.max(0, Math.round((new Date(rec.start).getTime() + rec.limit_ms - Date.now()) / 1000));
+    document.getElementById("diag-rec-status").textContent =
+      tf("diag.recStatus", { changes: rec.changes, marks: rec.marks, left: formatAge(left) });
+  }
+
+  const host = document.getElementById("diag-list");
+  host.innerHTML = "";
+  const reports = DIAG.reports || [];
+  if (!reports.length) {
+    host.appendChild(el("p", "muted", t("diag.none")));
+    return;
+  }
+  const table = el("table", "data-table diag-table");
+  const head = el("tr");
+  for (const k of ["diag.colTime", "diag.colKind", "diag.colDevice", "diag.colDiagnosis", "diag.colWho"]) head.appendChild(el("th", null, t(k)));
+  table.appendChild(el("thead")).appendChild(head);
+  const body = el("tbody");
+  for (const r of reports) {
+    const tr = el("tr", r.outcome === "failed" ? "tone-warn" : null);
+    tr.tabIndex = 0;
+    tr.appendChild(el("td", null, new Date(r.start).toLocaleString(LOCALE)));
+    tr.appendChild(el("td", null, diagText("diag.kind.", r.kind, r.kind)));
+    tr.appendChild(el("td", null, [r.model, r.subject].filter(Boolean).join(" · ") || "—"));
+    tr.appendChild(el("td", null, diagText("diag.code.", r.code, r.summary)));
+    const who = el("td");
+    who.appendChild(el("span", "badge " + (RESPONSIBILITY_TONES[r.responsibility] || "badge-neutral"), diagText("diag.who.", r.responsibility, r.responsibility)));
+    tr.appendChild(who);
+    tr.addEventListener("click", () => openReport(r.id));
+    tr.addEventListener("keydown", (ev) => ev.key === "Enter" && openReport(r.id));
+    body.appendChild(tr);
+  }
+  table.appendChild(body);
+  host.appendChild(table);
+}
+
+async function openReport(id) {
+  try {
+    diagOpen = await fetchJSON("api/reports/" + encodeURIComponent(id));
+  } catch (e) {
+    toast(t("toast.errorPrefix") + e.message, "err");
+    return;
+  }
+  renderReport();
+}
+
+function renderReport() {
+  const card = document.getElementById("diag-detail");
+  card.innerHTML = "";
+  card.hidden = !diagOpen;
+  if (!diagOpen) return;
+  const r = diagOpen.report;
+  const d = r.diagnosis || {};
+
+  const head = el("div", "group-head");
+  head.appendChild(el("h3", null, [diagText("diag.kind.", r.kind, r.kind), r.model, r.subject].filter(Boolean).join(" · ")));
+  const close = el("button", "ghost-btn", "✕");
+  close.type = "button";
+  close.title = t("diag.close");
+  close.addEventListener("click", () => {
+    diagOpen = null;
+    renderReport();
+  });
+  head.appendChild(close);
+  card.appendChild(head);
+
+  const summary = el("p", "diag-summary");
+  summary.appendChild(el("span", "badge " + (RESPONSIBILITY_TONES[d.responsibility] || "badge-neutral"), diagText("diag.who.", d.responsibility, d.responsibility)));
+  summary.appendChild(document.createTextNode(" " + diagText("diag.code.", d.code, d.summary)));
+  card.appendChild(summary);
+  card.appendChild(el("p", "muted", tf("diag.meta", { code: d.code, time: new Date(r.start).toLocaleString(LOCALE), outcome: r.outcome })));
+
+  if ((d.steps || []).length) {
+    card.appendChild(el("h4", null, t("diag.stepsTitle")));
+    const ol = el("ol", "diag-steps");
+    for (const g of d.steps) ol.appendChild(el("li", null, diagText("diag.step.", g.id, g.text)));
+    card.appendChild(ol);
+  }
+  if ((d.evidence || []).length || r.error) {
+    card.appendChild(el("h4", null, t("diag.evidenceTitle")));
+    const ul = el("ul", "diag-evidence");
+    for (const e of d.evidence || []) ul.appendChild(el("li", null, e));
+    if (r.error) ul.appendChild(el("li", null, r.error));
+    card.appendChild(ul);
+  }
+
+  const actions = el("div", "diag-actions");
+  if (diagOpen.issue_url) {
+    const open = el("button", "btn", t("diag.openIssue"));
+    open.type = "button";
+    // Copy in the click, before anything awaits: a browser grants the
+    // clipboard only to the gesture itself.
+    open.addEventListener("click", () => {
+      if (!diagOpen.issue_inline) copyText(diagOpen.issue, "diag.issuePaste");
+      window.open(diagOpen.issue_url, "_blank", "noopener");
+    });
+    actions.appendChild(open);
+  }
+  const copy = el("button", diagOpen.issue_url ? "ghost-btn" : "btn", t("diag.copyIssue"));
+  copy.type = "button";
+  copy.addEventListener("click", () => copyText(diagOpen.issue, "diag.copied"));
+  actions.appendChild(copy);
+  for (const [file, label] of [["public.json", "diag.downloadPublic"], ["full.json", "diag.downloadFull"]]) {
+    const a = el("a", "ghost-btn", t(label));
+    a.href = "api/reports/" + encodeURIComponent(r.id) + "/" + file;
+    a.setAttribute("download", r.id + "-" + file);
+    actions.appendChild(a);
+  }
+  card.appendChild(actions);
+  card.appendChild(el("p", "muted hint", t(diagOpen.issue_url && !diagOpen.issue_inline ? "diag.pasteHint" : "diag.fullHint")));
+  card.scrollIntoView({ behavior: "smooth", block: "nearest" });
+}
+
+function copyText(text, okKey) {
+  if (!navigator.clipboard) {
+    toast(t("diag.copyFailed"), "err");
+    return;
+  }
+  navigator.clipboard.writeText(text).then(
+    () => toast(t(okKey), "ok"),
+    () => toast(t("diag.copyFailed"), "err"),
+  );
+}
+
+async function postJSON(url, body) {
+  const res = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body || {}),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || res.statusText);
+  return data;
+}
+
+async function createProfile() {
+  const btn = document.getElementById("diag-profile");
+  btn.disabled = true;
+  try {
+    const { id } = await postJSON("api/reports", { kind: "device", device: selected });
+    await loadDiag(true);
+    await openReport(id);
+  } catch (e) {
+    toast(t("toast.errorPrefix") + e.message, "err");
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+function activeRecording() {
+  return ((DIAG && DIAG.recordings) || []).find((r) => r.subject === selected) || null;
+}
+
+async function startRecording() {
+  try {
+    await postJSON("api/recordings", { device: selected });
+    toast(t("diag.recording"), "ok");
+  } catch (e) {
+    toast(t("toast.errorPrefix") + e.message, "err");
+  }
+  await loadDiag(true);
+}
+
+async function addMark() {
+  const rec = activeRecording();
+  const text = document.getElementById("diag-mark-text");
+  const note = document.getElementById("diag-mark-note");
+  if (!rec || !text.value.trim()) {
+    toast(t("diag.markEmpty"), "err");
+    return;
+  }
+  try {
+    await postJSON("api/recordings/" + encodeURIComponent(rec.id) + "/mark", { text: text.value, note: note.value });
+    text.value = "";
+    note.value = "";
+    toast(t("diag.marked"), "ok");
+  } catch (e) {
+    toast(t("toast.errorPrefix") + e.message, "err");
+  }
+  await loadDiag(true);
+}
+
+async function stopRecording() {
+  const rec = activeRecording();
+  if (!rec) return;
+  try {
+    const { id } = await postJSON("api/recordings/" + encodeURIComponent(rec.id) + "/stop");
+    await loadDiag(true);
+    await openReport(id);
+  } catch (e) {
+    toast(t("toast.errorPrefix") + e.message, "err");
+    await loadDiag(true);
   }
 }
 

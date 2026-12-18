@@ -32,6 +32,20 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
     issue form, the text included when it fits a URL.
   - `CommonCatalog`: the codes every bridge shares (configuration, MQTT,
     discovery, device support, the fallbacks) with English default texts.
+  - Learn recordings run in the store (`Store.StartRecording`,
+    `MarkRecording`, `StopRecording`): at most two at once, ended after 15
+    minutes unless stopped; the bridge only feeds what it already reads.
+- Dashboard: a **Diagnostics** section, shown when `Options.Reports` is
+  set. It lists the reports and opens one with its diagnosis, what to try
+  and the evidence, translated (en, de). The actions are "Open issue"
+  (the bridge's form, prefilled; a report too large for the URL is
+  copied for pasting), "Copy issue text" and both downloads. With
+  `Options.Onboarding` it adds "Create device profile" and a learn
+  recording with notes for the selected device. Routes: `GET /api/reports`,
+  `GET /api/reports/{id}`, `GET /api/reports/{id}/{full.json|public.json|public.md}`,
+  and, same-origin JSON only, `POST /api/reports`,
+  `POST /api/recordings`, `POST /api/recordings/{id}/mark` and
+  `POST /api/recordings/{id}/stop`.
 
 ## [0.4.1] - 2026-12-13
 
