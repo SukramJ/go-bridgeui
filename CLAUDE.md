@@ -51,6 +51,11 @@ go-zendure2mqtt 0.13.0, and was extracted here.
   security headers, Basic auth with constant-time compare, per-request and
   per-SSE-frame write deadlines, `BaseContext` tied to Run's context,
   content-hash ETag + `no-cache` on assets.
+- Diagnostic reports (`diagreport/`): secrets never enter a report in any
+  rendering (`TestSecretsInNoRendering` pins it — extend it with every new
+  field); the public variant hashes identifiers; codes are stable once
+  released. The package must not import the server (it may move to a
+  module of its own).
 - Helpers: `Notifier` (coalesced change signals, `Backend.Changes`),
   `ProblemLog` (bounded recent problems), `LoadTranslations` (embedded
   JSON bundles).
@@ -65,6 +70,8 @@ api.go           JSON handlers, write mapping, SSE stream
 i18n.go          bundle merge, /i18n handler, LoadTranslations
 notify.go        Notifier, ProblemLog
 static/          index.html, app.js, app.css, i18n/{en,de}.json
+diagreport/      diagnostic reports: frame, Capture (slog), Redactor, Public, Store, renderings, CommonCatalog
+docs/            concepts (German)
 *_test.go        handler, hardening, SSE, i18n and helper tests
 ```
 

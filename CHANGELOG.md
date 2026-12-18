@@ -5,6 +5,34 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- Package `diagreport`: per-operation diagnostic reports for the bridges
+  (concept: `docs/concept-v1-diagnoseberichte.md`). A report (schema
+  `go-bridgeui.diagreport/v1`) records one operation — start, connection,
+  command, discovery — with its steps and typed error data, its messages
+  at header level and the debug log of exactly that operation, whatever
+  the console's level, and classifies it into a stable code with who acts
+  and what to try. Two onboarding kinds help integrate new devices: a
+  device profile (what a device offers and what the bridge maps of it:
+  curated, generic, skipped, unknown) and a learn recording (what a device
+  reported while its user operated it, with the user's marks).
+  - `Capture` wraps a bridge's `slog.Handler`: debug records reach the
+    reports, the console keeps its own level.
+  - `Redactor` removes secrets at the source (secret keys, the known
+    secret values, `password=…`, `Bearer …`, a URL's user info); no
+    rendering carries one.
+  - `Report.Public` hashes every identifier (named ones, addresses, MACs,
+    host names, serials, URLs), stable within a report; model, firmware
+    and the feature schema stay.
+  - `Store` keeps the newest 20 reports per kind in a directory (0600),
+    successful ones compact, each capped at 2 MiB.
+  - `Report.Issue` renders the issue text with the public report inline
+    (at most 60 000 characters); `Report.IssueURL` prefills the bridge's
+    issue form, the text included when it fits a URL.
+  - `CommonCatalog`: the codes every bridge shares (configuration, MQTT,
+    discovery, device support, the fallbacks) with English default texts.
+
 ## [0.4.1] - 2026-12-13
 
 ### Changed
