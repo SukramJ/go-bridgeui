@@ -1,0 +1,338 @@
+// SPDX-License-Identifier: MIT
+// Copyright (C) 2026 SukramJ
+
+package diagreport
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/url"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// IssueMaxChars caps [Report.Issue]: below GitHub's 65 536-character limit
+// for an issue body, with room for what the user writes around it.
+const IssueMaxChars = 60000
+
+// IssueURLMaxChars caps the URL [Report.IssueURL] builds; a longer one is
+// refused by GitHub or a browser.
+const IssueURLMaxChars = 7000
+
+// The issue forms a bridge's repository carries, and the id of the field
+// that takes a report.
+const (
+	IssueFormBug    = "bug_report.yml"
+	IssueFormDevice = "device_support.yml"
+	IssueField      = "report"
+)
+
+// JSON renders the variant v of r, indented.
+func (r *Report) JSON(v Variant) ([]byte, error) {
+	src := r
+	if v == Public {
+		src = r.Public()
+	}
+	return json.MarshalIndent(src, "", "  ")
+}
+
+// IssueForm is the issue form a report belongs to: device support for the
+// onboarding kinds, the bug report otherwise.
+func (r *Report) IssueForm() string {
+	if r.Kind == KindDevice || r.Kind == KindRecording {
+		return IssueFormDevice
+	}
+	return IssueFormBug
+}
+
+// Title is the issue title for r: kind, code and model.
+func (r *Report) Title() string {
+	t := string(r.Kind) + ": " + string(r.Diagnosis.Code)
+	if r.Model != "" {
+		t += " (" + r.Model + ")"
+	}
+	return "[diag] " + t
+}
+
+// Issue is the issue text for r: the public variant's Markdown, then the
+// public report as JSON in a collapsed block, together at most
+// [IssueMaxChars]. When the JSON does not fit, the log, the messages and
+// the recording's changes are cut first (the cut is named in
+// "truncated"); when even that does not fit, the text says to attach the
+// public report as a file.
+func (r *Report) Issue() string {
+	pub := r.Public()
+	md := pub.markdown()
+	if len(md) > IssueMaxChars-200 {
+		md = strings.ToValidUTF8(md[:IssueMaxChars-400], "") + "\n\n*(Shortened: the report exceeds the issue size. Attach the public report file.)*\n"
+		return md
+	}
+	const open, closing = "\n<details><summary>Diagnostic report (public, JSON)</summary>\n\n```json\n", "\n```\n</details>\n"
+	budget := IssueMaxChars - len(md) - len(open) - len(closing)
+	capSize(pub, budget)
+	b, err := json.Marshal(pub)
+	if err != nil || len(b) > budget {
+		return md + "\n*(The full public report is too large for the issue text: attach the public report file.)*\n"
+	}
+	return md + open + string(b) + closing
+}
+
+// IssueURL is the URL of a new issue in repo ("owner/name") on GitHub, with
+// the form, title and — when it fits within [IssueURLMaxChars] — the
+// issue text prefilled. inline reports whether the text is in the URL;
+// when not, the user pastes [Report.Issue] into the form's field.
+func (r *Report) IssueURL(repo string) (u string, inline bool) {
+	base := "https://github.com/" + repo + "/issues/new"
+	q := url.Values{}
+	q.Set("template", r.IssueForm())
+	q.Set("title", r.Title())
+	short := base + "?" + q.Encode()
+	q.Set(IssueField, r.Issue())
+	if full := base + "?" + q.Encode(); len(full) <= IssueURLMaxChars {
+		return full, true
+	}
+	return short, false
+}
+
+// Markdown renders the variant v of r as Markdown: the head, the
+// diagnosis, the steps, the findings, the device's work list or the
+// recording, and the sections. Log and messages are in the JSON only.
+func (r *Report) Markdown(v Variant) string {
+	src := r
+	if v == Public && r.Variant != Public {
+		src = r.Public()
+	}
+	return src.markdown()
+}
+
+func (r *Report) markdown() string {
+	var b strings.Builder
+	w := func(format string, a ...any) { fmt.Fprintf(&b, format, a...) }
+	w("## Diagnostic report: %s — `%s`\n\n", r.Kind, r.Diagnosis.Code)
+	w("| | |\n| --- | --- |\n")
+	br := r.Bridge
+	ver := br.Version
+	if br.Commit != "" {
+		ver += " (" + br.Commit + ")"
+	}
+	w("| Bridge | %s %s |\n", cell(br.Name), cell(ver))
+	if br.Build != "" || br.Install != "" {
+		w("| Build | %s |\n", cell(strings.Trim(br.Build+" · "+br.Install, " ·")))
+	}
+	w("| Platform | %s %s/%s |\n", cell(br.GoVersion), cell(br.OS), cell(br.Arch))
+	if r.Subject != "" || r.Model != "" {
+		w("| Device | %s |\n", cell(strings.Trim(r.Model+" · "+r.Subject, " ·")))
+	}
+	if r.Trigger != "" {
+		w("| Trigger | %s |\n", cell(r.Trigger))
+	}
+	w("| Outcome | %s after %s |\n", r.Outcome, r.End.Sub(r.Start).Round(time.Millisecond))
+	w("| Report | `%s` · %s · %s |\n\n", SchemaID, r.ID, r.Variant)
+
+	d := r.Diagnosis
+	w("**Diagnosis:** `%s` (%s) — %s\n", d.Code, d.Responsibility, d.Summary)
+	for i, g := range d.Steps {
+		w("%d. %s\n", i+1, g.Text)
+	}
+	if len(d.Evidence) > 0 {
+		w("\nEvidence:\n")
+		for _, e := range d.Evidence {
+			w("- %s\n", inline(e))
+		}
+	}
+	if r.Error != "" {
+		w("\nError: `%s`\n", inline(r.Error))
+	}
+
+	if len(r.Steps) > 0 {
+		w("\n### Steps\n\n| # | Step | Result | ms | Error |\n| --- | --- | --- | --- | --- |\n")
+		for i, s := range r.Steps {
+			e := ""
+			if s.Error != nil {
+				e = strings.Trim(strings.Join([]string{s.Error.Class, s.Error.Status, s.Error.Code}, " "), " ") + ": " + s.Error.Message
+				e = strings.TrimPrefix(e, ": ")
+			}
+			w("| %d | %s | %s | %d | %s |\n", i+1, cell(s.Name), s.Result, s.DurationMS, cell(e))
+		}
+	}
+	if len(r.Findings) > 0 {
+		w("\n### Findings\n\n| Check | Result | Detail |\n| --- | --- | --- |\n")
+		for _, f := range r.Findings {
+			w("| %s | %s | %s |\n", cell(f.Check), f.Result, cell(f.Detail))
+		}
+	}
+	if r.Device != nil {
+		r.deviceMarkdown(w)
+	}
+	if r.Recording != nil {
+		r.recordingMarkdown(w)
+	}
+	for _, s := range r.Sections {
+		w("\n### %s\n\n", inline(s.Title))
+		for _, a := range s.Attrs {
+			w("- %s: `%s`\n", inline(a.Key), inline(a.Value))
+		}
+		if s.Text != "" {
+			w("\n```\n%s\n```\n", strings.ReplaceAll(s.Text, "```", "'''"))
+		}
+	}
+	if len(r.Truncated) > 0 {
+		w("\nShortened:")
+		for _, t := range r.Truncated {
+			w(" %s (−%d)", t.Part, t.Dropped)
+		}
+		w("\n")
+	}
+	if r.Compact {
+		w("\nLog and messages are not kept for a successful operation.\n")
+	}
+	return b.String()
+}
+
+func (r *Report) deviceMarkdown(w func(string, ...any)) {
+	d := r.Device
+	w("\n### Device\n\n")
+	for _, a := range d.Identity {
+		w("- %s: `%s`\n", inline(a.Key), inline(a.Value))
+	}
+	w("- curated support for the model: %t\n", d.Known)
+	w("\nCoverage:")
+	for _, c := range Coverages() {
+		w(" %s %d ·", c, d.Coverage[c])
+	}
+	w(" total %d\n", len(d.Capabilities))
+	w("\n| Key | Type | Access | Unit | Range / values | Value | Coverage | Mapping / reason | HA |\n| --- | --- | --- | --- | --- | --- | --- | --- | --- |\n")
+	for i := range d.Capabilities {
+		c := &d.Capabilities[i]
+		rv := c.Range
+		if len(c.Values) > 0 {
+			rv = strings.TrimPrefix(rv+" "+strings.Join(c.Values, ", "), " ")
+		}
+		ents := make([]string, 0, len(c.Entities))
+		for _, e := range c.Entities {
+			ents = append(ents, strings.TrimSuffix(e.Platform+"/"+e.Category, "/"))
+		}
+		w("| %s | %s | %s | %s | %s | %s | %s | %s | %s |\n", cell(c.Key), cell(c.Type), cell(c.Access), cell(c.Unit),
+			cell(rv), cell(c.Value), c.Coverage, cell(strings.TrimPrefix(c.Mapping+" "+c.Reason, " ")), cell(strings.Join(ents, ", ")))
+	}
+}
+
+func (r *Report) recordingMarkdown(w func(string, ...any)) {
+	rc := r.Recording
+	at := func(t time.Time) string {
+		return "+" + strconv.FormatFloat(t.Sub(r.Start).Seconds(), 'f', 1, 64) + " s"
+	}
+	w("\n### Recording\n\n")
+	w("Limit %s, interval %s, stopped: %s. %d changes, %d events, %d marks.\n",
+		time.Duration(rc.LimitMS)*time.Millisecond, intervalText(rc.IntervalMS), cmpOr(rc.Stopped, "—"), len(rc.Changes), len(rc.Events), len(rc.Marks))
+	type line struct {
+		t    time.Time
+		text string
+	}
+	var lines []line //nolint:prealloc // sized by three lists; CodeQL flags the sum
+	for _, m := range rc.Marks {
+		t := "**▶ " + inline(m.Text) + "**"
+		if m.Note != "" {
+			t += " — " + inline(m.Note)
+		}
+		lines = append(lines, line{m.At, t})
+	}
+	for _, c := range rc.Changes {
+		lines = append(lines, line{c.At, "`" + inline(c.Key) + "`: `" + inline(c.From) + "` → `" + inline(c.To) + "`"})
+	}
+	for _, e := range rc.Events {
+		lines = append(lines, line{e.At, "event `" + inline(e.Key) + "` " + inline(e.Detail)})
+	}
+	sortLines := func(a, b line) int { return a.t.Compare(b.t) }
+	slices.SortStableFunc(lines, sortLines)
+	w("\n")
+	for _, l := range lines {
+		w("- %s %s\n", at(l.t), l.text)
+	}
+}
+
+func intervalText(ms int64) string {
+	if ms == 0 {
+		return "push"
+	}
+	return (time.Duration(ms) * time.Millisecond).String()
+}
+
+// cell makes s safe in a Markdown table cell.
+func cell(s string) string {
+	s = inline(s)
+	return strings.ReplaceAll(s, "|", `\|`)
+}
+
+// inline makes s one line without backticks.
+func inline(s string) string {
+	s = strings.ReplaceAll(s, "\r", " ")
+	s = strings.ReplaceAll(s, "\n", " ")
+	return strings.ReplaceAll(s, "`", "'")
+}
+
+func cmpOr(a, b string) string {
+	if a != "" {
+		return a
+	}
+	return b
+}
+
+// capSize shortens r until its compact JSON is at most maxBytes: the
+// middle of the log first, then of the messages, then of the recording's
+// changes and events, each named in r.Truncated.
+func capSize(r *Report, maxBytes int) {
+	size := func() int {
+		b, _ := json.Marshal(r)
+		return len(b)
+	}
+	if maxBytes <= 0 || size() <= maxBytes {
+		return
+	}
+	cut := func(part string, n int, drop func(lo, hi int)) bool {
+		if n == 0 {
+			return false
+		}
+		k := (n + 1) / 2
+		lo := (n - k) / 2
+		drop(lo, lo+k)
+		r.addTruncation(part, k)
+		return true
+	}
+	for size() > maxBytes {
+		switch {
+		case cut("log", len(r.Log), func(lo, hi int) { r.Log = append(r.Log[:lo:lo], r.Log[hi:]...) }):
+		case cut("messages", len(r.Messages), func(lo, hi int) { r.Messages = append(r.Messages[:lo:lo], r.Messages[hi:]...) }):
+		case r.Recording != nil && cut("recording.changes", len(r.Recording.Changes), func(lo, hi int) {
+			r.Recording.Changes = append(r.Recording.Changes[:lo:lo], r.Recording.Changes[hi:]...)
+		}):
+		case r.Recording != nil && cut("recording.events", len(r.Recording.Events), func(lo, hi int) {
+			r.Recording.Events = append(r.Recording.Events[:lo:lo], r.Recording.Events[hi:]...)
+		}):
+		case r.Recording != nil && cut("recording.baseline", len(r.Recording.Baseline), func(lo, hi int) {
+			r.Recording.Baseline = append(r.Recording.Baseline[:lo:lo], r.Recording.Baseline[hi:]...)
+		}):
+		case r.Device != nil && cut("device.capabilities", len(r.Device.Capabilities), func(lo, hi int) {
+			// The work list is sorted unknown, skipped, generic,
+			// curated: cut from the curated end.
+			n := len(r.Device.Capabilities)
+			r.Device.Capabilities = r.Device.Capabilities[:n-(hi-lo)]
+		}):
+		default:
+			return
+		}
+	}
+}
+
+// addTruncation adds n to part's count.
+func (r *Report) addTruncation(part string, n int) {
+	for i := range r.Truncated {
+		if r.Truncated[i].Part == part {
+			r.Truncated[i].Dropped += n
+			return
+		}
+	}
+	r.Truncated = append(r.Truncated, Truncation{Part: part, Dropped: n})
+}

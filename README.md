@@ -88,6 +88,32 @@ section labels through `Options.Translations`.
 | `POST /api/write` | `{"device", "key", "value"}`, `application/json`, same-origin only |
 | `GET /i18n/<lang>.json` | built-in + bridge bundle |
 
+## Diagnostic reports
+
+Package [`diagreport`](diagreport/doc.go) records one report per
+operation — start, connection, command, discovery, a device profile, a
+learn recording — with the operation's debug log whatever the console's
+level, a diagnosis (code, who acts, what to try), and two variants: the
+full one without secrets, and the public one with every identifier
+hashed, which goes into an issue inline (`Report.Issue`,
+`Report.IssueURL`). The concept, in German, is
+[`docs/concept-v1-diagnoseberichte.md`](docs/concept-v1-diagnoseberichte.md).
+
+```go
+red := diagreport.NewRedactor(cfg.MQTTPassword, cfg.WebPassword)
+capture := diagreport.NewCapture(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: levelVar}),
+	diagreport.CaptureOptions{Redactor: red})
+slog.SetDefault(slog.New(capture))
+store, err := diagreport.Open(diagreport.Options{Dir: dataDir, Bridge: build, Capture: capture})
+
+rec := store.Begin(diagreport.KindConnection, diagreport.Begin{Subject: id, Model: model, Trigger: "offline"})
+rec.Identify("device", id, host)
+st := rec.Step("handshake")
+err = handshake(rec.Context(ctx))
+st.End(err)
+report := rec.Finish(err)
+```
+
 ## Development
 
 ```sh

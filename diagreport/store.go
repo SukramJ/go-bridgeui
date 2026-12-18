@@ -1,0 +1,289 @@
+// SPDX-License-Identifier: MIT
+// Copyright (C) 2026 SukramJ
+
+package diagreport
+
+import (
+	"cmp"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+)
+
+// Defaults of [Options].
+const (
+	DefaultKeep     = 20
+	DefaultMaxBytes = 2 << 20
+)
+
+// ErrNotFound reports a report id the store does not hold.
+var ErrNotFound = errors.New("diagreport: no such report")
+
+// Options configure a [Store].
+type Options struct {
+	// Dir keeps the reports, one file each, so they survive a restart;
+	// empty keeps them in memory only. It is created (0700) when missing.
+	Dir string
+	// Keep is how many reports of each kind are kept; zero means
+	// [DefaultKeep].
+	Keep int
+	// MaxBytes caps one report's full JSON; zero means
+	// [DefaultMaxBytes].
+	MaxBytes int
+	// Bridge names the software; Go version, OS and architecture are
+	// filled in when empty.
+	Bridge Bridge
+	// Capture is the bridge's log capture; nil records no log.
+	Capture *Capture
+	// Redactor removes secrets; nil means the capture's.
+	Redactor *Redactor
+	// Catalog is the bridge's codes; they extend and may override
+	// [CommonCatalog].
+	Catalog Catalog
+	// Classifiers are asked in order; the first that recognises a case
+	// decides. The built-in rules come last.
+	Classifiers []Classifier
+	// Environment returns the bridge's surroundings for every report:
+	// the sanitised configuration, the broker class.
+	Environment func() []Attr
+	// Describe adds a bridge's typed fields (HTTP status, vendor code,
+	// Modbus exception) to a step's error; nil or a nil result keeps the
+	// default (message and innermost type).
+	Describe func(error) *StepError
+	// OnReport, when set, is called with each kept report's head, after
+	// it is kept: to signal the UI or publish the head over MQTT.
+	OnReport func(Summary)
+	// Logger logs the store's own problems; nil means slog.Default().
+	Logger *slog.Logger
+	// Now is the clock; nil means time.Now.
+	Now func() time.Time
+}
+
+// Store records operations and keeps their reports.
+type Store struct {
+	opts     Options
+	bridge   Bridge
+	catalog  Catalog
+	keepN    int
+	maxBytes int
+	log      *slog.Logger
+
+	mu    sync.Mutex
+	heads []Summary          // every kept report's head
+	mem   map[string]*Report // the reports, when Dir is empty
+}
+
+// Open returns a store, reading the reports kept in opts.Dir.
+func Open(opts Options) (*Store, error) {
+	s := &Store{
+		opts: opts, bridge: opts.Bridge, catalog: opts.Catalog.merged(),
+		keepN: cmp.Or(opts.Keep, DefaultKeep), maxBytes: cmp.Or(opts.MaxBytes, DefaultMaxBytes),
+		log: opts.Logger, mem: map[string]*Report{},
+	}
+	if s.log == nil {
+		s.log = slog.Default()
+	}
+	s.bridge.GoVersion = cmp.Or(s.bridge.GoVersion, runtime.Version())
+	s.bridge.OS = cmp.Or(s.bridge.OS, runtime.GOOS)
+	s.bridge.Arch = cmp.Or(s.bridge.Arch, runtime.GOARCH)
+	if opts.Dir == "" {
+		return s, nil
+	}
+	if err := os.MkdirAll(opts.Dir, 0o700); err != nil {
+		return nil, fmt.Errorf("diagreport: %w", err)
+	}
+	entries, err := os.ReadDir(opts.Dir)
+	if err != nil {
+		return nil, fmt.Errorf("diagreport: %w", err)
+	}
+	for _, e := range entries {
+		id, ok := strings.CutSuffix(e.Name(), ".json")
+		if !ok || !validID.MatchString(id) {
+			continue
+		}
+		r, err := s.read(id)
+		if err != nil {
+			s.log.Warn("diagreport.unreadable", "file", e.Name(), "err", err)
+			continue
+		}
+		s.heads = append(s.heads, r.Summary())
+	}
+	s.mu.Lock()
+	s.sortAndPrune()
+	s.mu.Unlock()
+	return s, nil
+}
+
+// validID is a report id as [newID] makes it.
+var validID = regexp.MustCompile(`^[a-z]{1,16}-[0-9a-f]{16}$`)
+
+// Catalog is the store's catalog: the common codes and the bridge's.
+func (s *Store) Catalog() Catalog { return s.catalog }
+
+// List returns the kept reports' heads of kind, newest first; an empty
+// kind lists every kind.
+func (s *Store) List(kind Kind) []Summary {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]Summary, 0, len(s.heads))
+	for i := range s.heads {
+		if kind == "" || s.heads[i].Kind == kind {
+			out = append(out, s.heads[i])
+		}
+	}
+	return out
+}
+
+// Get returns the kept report id, full variant.
+func (s *Store) Get(id string) (*Report, error) {
+	if !validID.MatchString(id) {
+		return nil, ErrNotFound
+	}
+	s.mu.Lock()
+	known := slices.ContainsFunc(s.heads, func(h Summary) bool { return h.ID == id })
+	r := s.mem[id]
+	s.mu.Unlock()
+	if !known {
+		return nil, ErrNotFound
+	}
+	if s.opts.Dir == "" {
+		return r.clone(), nil
+	}
+	return s.read(id)
+}
+
+func (s *Store) read(id string) (*Report, error) {
+	// id matched validID: one file name, no path.
+	b, err := os.ReadFile(filepath.Join(s.opts.Dir, id+".json")) //nolint:gosec // G304: see above
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("diagreport: %w", err)
+	}
+	var r Report
+	if err := json.Unmarshal(b, &r); err != nil {
+		return nil, fmt.Errorf("diagreport: %s: %w", id, err)
+	}
+	if r.Schema != SchemaID || r.ID != id {
+		return nil, fmt.Errorf("diagreport: %s: not a %s report", id, SchemaID)
+	}
+	return &r, nil
+}
+
+// keep stores a finished report and drops the oldest of its kind beyond
+// the bound.
+func (s *Store) keep(r *Report) {
+	if s.opts.Dir != "" {
+		if err := s.write(r); err != nil {
+			s.log.Warn("diagreport.write_failed", "id", r.ID, "err", err)
+			// Keep it in memory, so the report of a failure is not lost
+			// to a read-only disk.
+			s.mu.Lock()
+			s.mem[r.ID] = r
+			s.mu.Unlock()
+		}
+	} else {
+		s.mu.Lock()
+		s.mem[r.ID] = r
+		s.mu.Unlock()
+	}
+	s.mu.Lock()
+	s.heads = append(s.heads, r.Summary())
+	s.sortAndPrune()
+	s.mu.Unlock()
+	if s.opts.OnReport != nil {
+		s.opts.OnReport(r.Summary())
+	}
+}
+
+// write saves r atomically, readable by the owner only.
+func (s *Store) write(r *Report) error {
+	b, err := json.Marshal(r)
+	if err != nil {
+		return err
+	}
+	f, err := os.CreateTemp(s.opts.Dir, ".report-*")
+	if err != nil {
+		return err
+	}
+	tmp := f.Name()
+	defer func() { _ = os.Remove(tmp) }()
+	if _, err := f.Write(b); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if err := f.Chmod(0o600); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp, filepath.Join(s.opts.Dir, r.ID+".json"))
+}
+
+// sortAndPrune sorts the heads newest first and drops each kind's beyond
+// the bound, files and memory included. s.mu is held.
+func (s *Store) sortAndPrune() {
+	slices.SortStableFunc(s.heads, func(a, b Summary) int {
+		return cmp.Or(b.Start.Compare(a.Start), strings.Compare(a.ID, b.ID))
+	})
+	count := map[Kind]int{}
+	kept := s.heads[:0]
+	for i := range s.heads {
+		h := &s.heads[i]
+		count[h.Kind]++
+		if count[h.Kind] <= s.keepN {
+			kept = append(kept, *h)
+			continue
+		}
+		delete(s.mem, h.ID)
+		if s.opts.Dir != "" {
+			if err := os.Remove(filepath.Join(s.opts.Dir, h.ID+".json")); err != nil && !errors.Is(err, os.ErrNotExist) {
+				s.log.Warn("diagreport.prune_failed", "id", h.ID, "err", err)
+			}
+		}
+	}
+	s.heads = kept
+}
+
+func (s *Store) now() time.Time {
+	if s.opts.Now != nil {
+		return s.opts.Now()
+	}
+	return time.Now()
+}
+
+func (s *Store) capture() *Capture { return s.opts.Capture }
+
+func (s *Store) redactor() *Redactor {
+	if s.opts.Redactor != nil {
+		return s.opts.Redactor
+	}
+	if s.opts.Capture != nil {
+		return s.opts.Capture.c.red
+	}
+	return nil
+}
+
+func (s *Store) describe(err error) *StepError {
+	if s.opts.Describe != nil {
+		if e := s.opts.Describe(err); e != nil {
+			if e.Message == "" {
+				e.Message = err.Error()
+			}
+			return e
+		}
+	}
+	return describeDefault(err)
+}
