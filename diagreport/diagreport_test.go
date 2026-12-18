@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -511,7 +512,7 @@ func TestStorePersistsAndPrunes(t *testing.T) {
 		t.Error("pruned file still on disk")
 	}
 	st, err := os.Stat(filepath.Join(dir, ids[2]+".json"))
-	if err != nil || st.Mode().Perm() != 0o600 {
+	if err != nil || runtime.GOOS != "windows" && st.Mode().Perm() != 0o600 {
 		t.Errorf("file mode: %v %v", st, err)
 	}
 	// A junk file and a foreign one are skipped on reopen.

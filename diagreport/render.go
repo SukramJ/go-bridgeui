@@ -231,7 +231,7 @@ func (r *Report) recordingMarkdown(w func(string, ...any)) {
 		t    time.Time
 		text string
 	}
-	lines := make([]line, 0, len(rc.Marks)+len(rc.Changes)+len(rc.Events))
+	var lines []line //nolint:prealloc // sized by three lists; CodeQL flags the sum
 	for _, m := range rc.Marks {
 		t := "**▶ " + inline(m.Text) + "**"
 		if m.Note != "" {
