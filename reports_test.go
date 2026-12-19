@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -284,5 +285,52 @@ func TestCommonCatalogTranslated(t *testing.T) {
 				t.Errorf("%s.json lacks %q", lang, k)
 			}
 		}
+	}
+}
+
+// gatedOnboarding holds DeviceProfile until gate is closed.
+type gatedOnboarding struct {
+	fakeOnboarding
+	entered chan struct{}
+	gate    chan struct{}
+}
+
+func (g *gatedOnboarding) DeviceProfile(ctx context.Context, device string) (string, diagreport.DeviceProfile, error) {
+	g.entered <- struct{}{}
+	<-g.gate
+	return g.fakeOnboarding.DeviceProfile(ctx, device)
+}
+
+// TestDeviceReportsOneAtATime: an MQTT request cuts a device report with
+// the trigger "mqtt" in the background; a second request while it runs is
+// dropped, and an unknown device still leaves its report.
+func TestDeviceReportsOneAtATime(t *testing.T) {
+	st, err := diagreport.Open(diagreport.Options{Bridge: diagreport.Bridge{Name: "test", Version: "1"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ob := &gatedOnboarding{entered: make(chan struct{}, 1), gate: make(chan struct{})}
+	d := &DeviceReports{Store: st, Onboarding: ob, Logger: slog.New(slog.DiscardHandler)}
+	if !d.Request(context.Background(), "hood") {
+		t.Fatal("first request refused")
+	}
+	<-ob.entered
+	if d.Request(context.Background(), "hood") {
+		t.Error("second request accepted while the first runs")
+	}
+	close(ob.gate)
+	d.Wait()
+	list := st.List(diagreport.KindDevice)
+	if len(list) != 1 || list[0].Trigger != "mqtt" || list[0].Outcome != diagreport.OutcomeSucceeded || list[0].Model != "DWK87FN60" {
+		t.Fatalf("reports: %+v", list)
+	}
+
+	go func() { <-ob.entered }()
+	if !d.Request(context.Background(), "fridge") {
+		t.Fatal("request after the first refused")
+	}
+	d.Wait()
+	if list := st.List(diagreport.KindDevice); len(list) != 2 || list[0].Outcome != diagreport.OutcomeFailed {
+		t.Errorf("unknown device: %+v", list)
 	}
 }

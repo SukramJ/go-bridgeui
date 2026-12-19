@@ -736,3 +736,42 @@ func TestRecordingsInStore(t *testing.T) {
 		t.Errorf("stop during watch: %v stops=%d", err, slowStops)
 	}
 }
+
+// TestHeadsPublishesNewestAndRetries: a head overtaken before its publish is
+// never published, a failed publish is retried, and Offer never blocks.
+func TestHeadsPublishesNewestAndRetries(t *testing.T) {
+	h := NewHeads()
+	h.Retry = time.Millisecond
+	h.Logger = slog.New(slog.DiscardHandler)
+	h.Offer(Summary{ID: "a"})
+	h.Offer(Summary{ID: "b"}) // replaces a: never blocks
+	got := make(chan string, 4)
+	fails := 1
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		done <- h.Run(ctx, func(_ context.Context, body []byte) error {
+			var s Summary
+			if err := json.Unmarshal(body, &s); err != nil {
+				t.Error(err)
+			}
+			if fails > 0 {
+				fails--
+				return errors.New("broker away")
+			}
+			got <- s.ID
+			return nil
+		})
+	}()
+	if id := <-got; id != "b" {
+		t.Errorf("published %q, want b", id)
+	}
+	h.Offer(Summary{ID: "c"})
+	if id := <-got; id != "c" {
+		t.Errorf("published %q, want c", id)
+	}
+	cancel()
+	if err := <-done; !errors.Is(err, context.Canceled) {
+		t.Errorf("Run = %v", err)
+	}
+}
