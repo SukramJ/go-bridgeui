@@ -119,6 +119,20 @@ st.End(err)
 report := rec.Finish(err)
 ```
 
+Over MQTT, with go-hamqtt's `publisher.Instance` (v0.45.0 or later):
+`<name>/maintenance/set/report` cuts a device report, and the head of
+each kept report is published retained at `<name>/maintenance/report`.
+
+```go
+heads := diagreport.NewHeads()          // Options.OnReport: heads.Offer
+go heads.Run(ctx, func(ctx context.Context, b []byte) error {
+	return instance.PublishMaintenance(ctx, b, "report")
+})
+reports := &bridgeui.DeviceReports{Store: store, Onboarding: onboarding}
+// InstanceConfig.Commands:
+//   "report": func(_ context.Context, v publisher.SetValue) { reports.Request(ctx, v.Text) }
+```
+
 ## Development
 
 ```sh

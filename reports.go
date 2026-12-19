@@ -9,6 +9,8 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/SukramJ/go-bridgeui/diagreport"
@@ -144,6 +146,68 @@ func (s *Server) decode(w http.ResponseWriter, r *http.Request, v any) bool {
 	return true
 }
 
+// DeviceReport cuts and keeps a `device` report: device's profile as ob
+// reads it, triggered by trigger ("request" from the dashboard, "mqtt" from
+// `maintenance/set/report`). The report is kept whatever the outcome; err is
+// ob's, so [ErrUnknownDevice] tells a device the bridge does not know.
+func DeviceReport(ctx context.Context, store *diagreport.Store, ob Onboarding, device, trigger string) (*diagreport.Report, error) {
+	rec := store.Begin(diagreport.KindDevice, diagreport.Begin{Subject: device, Trigger: trigger, KeepLog: true})
+	rec.Identify("device", device)
+	model, profile, err := ob.DeviceProfile(rec.Context(ctx), device)
+	rec.SetModel(model)
+	if err == nil {
+		rec.SetDevice(profile)
+	}
+	return rec.Finish(err), err
+}
+
+// DeviceReports cuts device reports on a request from outside the
+// dashboard — a bridge's `<name>/maintenance/set/report` — in the
+// background and one at a time, so a burst of requests on the broker
+// reads a device once rather than once per message.
+type DeviceReports struct {
+	// Store keeps the reports. Required.
+	Store *diagreport.Store
+	// Onboarding reads the profiles. Required.
+	Onboarding Onboarding
+	// Logger says what was dropped or refused; nil means slog.Default().
+	Logger *slog.Logger
+
+	busy atomic.Bool
+	wg   sync.WaitGroup
+}
+
+// Request starts a device report for device under ctx, the bridge's own
+// lifetime rather than the request's, with the trigger "mqtt". It returns
+// false, and cuts nothing, while another one runs. An unknown device is
+// logged at warn; its report is kept like any other.
+func (d *DeviceReports) Request(ctx context.Context, device string) bool {
+	log := d.Logger
+	if log == nil {
+		log = slog.Default()
+	}
+	if !d.busy.CompareAndSwap(false, true) {
+		log.Warn("bridgeui.report_busy", slog.String("device", device))
+		return false
+	}
+	d.wg.Go(func() {
+		defer d.busy.Store(false)
+		rep, err := DeviceReport(ctx, d.Store, d.Onboarding, device, "mqtt")
+		switch {
+		case errors.Is(err, ErrUnknownDevice):
+			log.Warn("bridgeui.report_unknown_device", slog.String("device", device))
+		case err != nil:
+			log.Warn("bridgeui.report_failed", slog.String("device", device), slog.String("id", rep.ID), slog.String("err", err.Error()))
+		default:
+			log.Info("bridgeui.report", slog.String("device", device), slog.String("id", rep.ID))
+		}
+	})
+	return true
+}
+
+// Wait waits for the report under way, if any.
+func (d *DeviceReports) Wait() { d.wg.Wait() }
+
 // handleReportCreate cuts a report on request: a device profile.
 func (s *Server) handleReportCreate(w http.ResponseWriter, r *http.Request) {
 	var req reportRequest
@@ -158,14 +222,7 @@ func (s *Server) handleReportCreate(w http.ResponseWriter, r *http.Request) {
 		s.writeError(w, http.StatusNotFound, "the bridge offers no device profiles")
 		return
 	}
-	rec := s.cfg.Reports.Begin(diagreport.KindDevice, diagreport.Begin{Subject: req.Device, Trigger: "request", KeepLog: true})
-	rec.Identify("device", req.Device)
-	model, profile, err := s.cfg.Onboarding.DeviceProfile(rec.Context(r.Context()), req.Device)
-	rec.SetModel(model)
-	if err == nil {
-		rec.SetDevice(profile)
-	}
-	rep := rec.Finish(err)
+	rep, err := DeviceReport(r.Context(), s.cfg.Reports, s.cfg.Onboarding, req.Device, "request")
 	if errors.Is(err, ErrUnknownDevice) {
 		s.writeError(w, http.StatusNotFound, err.Error())
 		return

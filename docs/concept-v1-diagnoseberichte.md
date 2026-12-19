@@ -352,8 +352,11 @@ Sinne von `AI_POLICY.md`. Die Formulare sagen das neben dem neuen Feld.
 
 Ohne Web-UI (headless): `<bridge>-util report list|show|export --public`
 liest dasselbe Verzeichnis; dazu `<name>/maintenance/set/report`
-(erzeugt `device`) und der Kopf des letzten Berichts unter
-`<name>/diagnostics/last` für eine HA-Benachrichtigung.
+(erzeugt `device`) und der Kopf des letzten Berichts retained unter
+`<name>/maintenance/report` für eine HA-Benachrichtigung. Nicht unter
+`<name>/diagnostics/last`: `diagnostics` wäre eine Funktion außerhalb von
+mqtt-smarthome 2.0, die die Migrations-Sweeps der Bridges
+(`topic.IsFunction` auf der zweiten Ebene) nicht kennen (Owner 2026-12-19).
 
 ## F. Wellen
 
@@ -405,8 +408,7 @@ Formular und Doku. Releases nur nach Owner-Freigabe.
 | Issue öffnen | vorausgefülltes Formular der Bridge + Datei-Upload durch den Nutzer (§E.4) |
 | Schwerpunkt | Integration neuer Geräte: Arten `device` (mit Abdeckung) und `recording` (Anlern-Mitschnitt), eigenes Formular `device_support.yml` |
 | Bericht im Issue | ja: Issue-Fassung im Issue-Text (bis 60 000 Zeichen, JSON in `<details>`), per Zwischenablage + vorausgefülltem Formular; kein Download-Upload nötig (§E.1) |
-| MQTT | ja: `<name>/maintenance/set/report` erzeugt einen `device`, `<name>/diagnostics/last` meldet den Kopf des letzten Berichts |
+| MQTT | ja: `<name>/maintenance/set/report` erzeugt einen `device`, `<name>/maintenance/report` meldet den Kopf des letzten Berichts (2026-12-19 statt `diagnostics/last`) |
 
-Noch offen: UniFi-Clientdaten im `device` — Vorschlag: nur Anzahlen und
-Typen; vollständig nur in der vollen Fassung, wenn der Owner es will.
-Entscheidung spätestens in der Fakten-Notiz der unifi-Welle.
+UniFi-Clientdaten (2026-12-19): im `device` und im Mitschnitt nur Anzahlen
+und Typen, in beiden Fassungen; keine Namen, MACs, IPs, Hostnamen, SSIDs.

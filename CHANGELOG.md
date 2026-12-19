@@ -5,6 +5,27 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- `DeviceReport` cuts and keeps a `device` report outside the dashboard
+  route (the dashboard's "create report" uses it too), and
+  `DeviceReports` runs it for a bridge's `<name>/maintenance/set/report`:
+  in the background under the bridge's context, one at a time, trigger
+  `mqtt`; a request while one runs is dropped with a warning.
+- `diagreport.Heads` forwards each kept report's head to a publisher
+  that may block, such as the retained `<name>/maintenance/report`: set
+  `Offer` as `Options.OnReport` and run `Run`. Only the newest head is
+  kept, a failed publish is retried after `Retry` (30 s), and nothing is
+  published at start, so a notifying automation does not fire on every
+  restart.
+
+### Changed
+
+- Concept §E.3/§H: the head of the last report is published at
+  `<name>/maintenance/report` (owner decision 2026-12-19), not at
+  `<name>/diagnostics/last`, which would have been a function outside
+  mqtt-smarthome 2.0 that the bridges' migration sweeps do not know.
+
 ## [0.5.0] - 2026-12-18
 
 ### Added
