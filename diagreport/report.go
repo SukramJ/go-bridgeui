@@ -155,6 +155,21 @@ type Bridge struct {
 	// Repository is where issues about the bridge go
 	// ("SukramJ/go-homeconnect2mqtt"); empty offers no issue link.
 	Repository string `json:"repository,omitempty"`
+	// InstallOptions maps Install to the text of the option in the
+	// installation dropdown of the repository's bug report form: GitHub
+	// preselects an option only on its exact text. Nil means
+	// [DefaultInstallOptions]; an Install without an entry leaves the
+	// dropdown unset. It configures the issue link and is not part of a
+	// report.
+	InstallOptions map[string]string `json:"-"`
+}
+
+// DefaultInstallOptions are the installation options most bridges' bug
+// report forms offer, keyed by [Bridge.Install].
+var DefaultInstallOptions = map[string]string{
+	"addon":     "Home Assistant add-on",
+	"container": "Docker image",
+	"binary":    "Binary / systemd (install.sh)",
 }
 
 // Attr is one key/value pair. The value is text: numbers, booleans and

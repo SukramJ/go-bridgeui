@@ -313,7 +313,11 @@ Issue-Text darf dagegen bis 65 536 Zeichen lang sein. Daraus:
 - **„Issue öffnen“** tut zwei Dinge in einem Klick: es legt die
   Issue-Fassung in die Zwischenablage (im Klick, vor jedem `await`, wie
   go-fabric-ui) und öffnet das passende Formular, vorausgefüllt mit Titel,
-  Version, Installationsart, Modell und Diagnose-Code. Das Formular hat ein
+  Version, Installationsart, Modell und Diagnose-Code (Felder `version`,
+  `installation` nur im Fehlerbericht, `model` nur in der
+  Geräteunterstützung; der Code steht im Titel; die Texte des
+  Installations-Dropdowns liefert die Bridge über
+  `Bridge.InstallOptions`, sonst `DefaultInstallOptions`). Das Formular hat ein
   Feld „Diagnosebericht“, in das der Nutzer nur noch einfügt; der Hinweis
   dazu steht im Feld selbst und in der UI.
 - Ist der Bericht klein genug für die URL (typisch bei `startup` und

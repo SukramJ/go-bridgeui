@@ -29,6 +29,15 @@ const (
 	IssueField      = "report"
 )
 
+// The ids of the other form fields [Report.IssueURL] prefills: the
+// bridge's version in both forms, the installation dropdown in the bug
+// report, the model in the device-support form.
+const (
+	IssueFieldVersion      = "version"
+	IssueFieldInstallation = "installation"
+	IssueFieldModel        = "model"
+)
+
 // JSON renders the variant v of r, indented.
 func (r *Report) JSON(v Variant) ([]byte, error) {
 	src := r
@@ -79,15 +88,39 @@ func (r *Report) Issue() string {
 	return md + open + string(b) + closing
 }
 
-// IssueURL is the URL of a new issue in repo ("owner/name") on GitHub, with
-// the form, title and — when it fits within [IssueURLMaxChars] — the
-// issue text prefilled. inline reports whether the text is in the URL;
-// when not, the user pastes [Report.Issue] into the form's field.
-func (r *Report) IssueURL(repo string) (u string, inline bool) {
-	base := "https://github.com/" + repo + "/issues/new"
+// IssueURL is the URL of a new issue in to.Repository ("owner/name") on
+// GitHub, with the form, the title, the version of the bridge that cut the
+// report, its installation (through to.InstallOptions, bug report only),
+// the model (device support only) and — when it fits within
+// [IssueURLMaxChars] — the issue text prefilled. inline reports whether
+// the text is in the URL; when not, the user pastes [Report.Issue] into
+// the form's field.
+func (r *Report) IssueURL(to Bridge) (u string, inline bool) {
+	base := "https://github.com/" + to.Repository + "/issues/new"
+	form := r.IssueForm()
 	q := url.Values{}
-	q.Set("template", r.IssueForm())
+	q.Set("template", form)
 	q.Set("title", r.Title())
+	if v := r.Bridge.Version; v != "" {
+		if r.Bridge.Commit != "" {
+			v += " (" + r.Bridge.Commit + ")"
+		}
+		q.Set(IssueFieldVersion, v)
+	}
+	switch form {
+	case IssueFormBug:
+		opts := to.InstallOptions
+		if opts == nil {
+			opts = DefaultInstallOptions
+		}
+		if o := opts[r.Bridge.Install]; o != "" {
+			q.Set(IssueFieldInstallation, o)
+		}
+	case IssueFormDevice:
+		if r.Model != "" {
+			q.Set(IssueFieldModel, r.Model)
+		}
+	}
 	short := base + "?" + q.Encode()
 	q.Set(IssueField, r.Issue())
 	if full := base + "?" + q.Encode(); len(full) <= IssueURLMaxChars {

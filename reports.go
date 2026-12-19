@@ -98,8 +98,8 @@ func (s *Server) handleReport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	v := reportView{Report: rep, Issue: rep.Issue()}
-	if repo := s.cfg.Reports.Bridge().Repository; repo != "" {
-		v.IssueURL, v.IssueInline = rep.IssueURL(repo)
+	if to := s.cfg.Reports.Bridge(); to.Repository != "" {
+		v.IssueURL, v.IssueInline = rep.IssueURL(to)
 	}
 	s.writeJSON(w, http.StatusOK, v)
 }

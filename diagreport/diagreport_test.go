@@ -70,7 +70,7 @@ func renderings(t *testing.T, r *Report) map[string]string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	u, _ := r.IssueURL("SukramJ/go-testbridge")
+	u, _ := r.IssueURL(Bridge{Repository: "SukramJ/go-testbridge"})
 	dec, _ := url.QueryUnescape(u)
 	return map[string]string{
 		"json-full": string(full), "json-public": string(pub),
@@ -593,7 +593,7 @@ func TestSizeCap(t *testing.T) {
 func TestIssueTextAndURL(t *testing.T) {
 	f := newFixture(t, Options{})
 	small := f.store.Begin(KindStartup, Begin{}).Finish(errors.New("config: MQTT_HOST missing"))
-	u, inline := small.IssueURL("SukramJ/go-testbridge")
+	u, inline := small.IssueURL(Bridge{Repository: "SukramJ/go-testbridge"})
 	if !inline || !strings.HasPrefix(u, "https://github.com/SukramJ/go-testbridge/issues/new?") || len(u) > IssueURLMaxChars {
 		t.Errorf("small: inline=%v len=%d %s", inline, len(u), u)
 	}
@@ -616,7 +616,7 @@ func TestIssueTextAndURL(t *testing.T) {
 	if !strings.Contains(text, "Attach the public report file") {
 		t.Error("oversize issue does not say to attach the file")
 	}
-	u, inline = big.IssueURL("SukramJ/go-testbridge")
+	u, inline = big.IssueURL(Bridge{Repository: "SukramJ/go-testbridge"})
 	if inline || len(u) > IssueURLMaxChars || !strings.Contains(u, "device_support.yml") {
 		t.Errorf("big: inline=%v len=%d", inline, len(u))
 	}
@@ -773,5 +773,56 @@ func TestHeadsPublishesNewestAndRetries(t *testing.T) {
 	cancel()
 	if err := <-done; !errors.Is(err, context.Canceled) {
 		t.Errorf("Run = %v", err)
+	}
+}
+
+func TestIssueURLPrefill(t *testing.T) {
+	f := newFixture(t, Options{})
+	bug := f.store.Begin(KindStartup, Begin{Model: "KEBA P40"}).Finish(errors.New("config: MQTT_HOST missing"))
+	bug.Bridge.Commit, bug.Bridge.Install = "abc1234", "binary"
+	query := func(r *Report, to Bridge) url.Values {
+		t.Helper()
+		u, _ := r.IssueURL(to)
+		p, err := url.Parse(u)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p.Query()
+	}
+
+	q := query(bug, Bridge{Repository: "SukramJ/go-testbridge"})
+	if q.Get(IssueFieldVersion) != "1.2.3 (abc1234)" || q.Get(IssueFieldInstallation) != "Binary / systemd (install.sh)" || q.Has(IssueFieldModel) {
+		t.Errorf("bug, default options: %v", q)
+	}
+	q = query(bug, Bridge{Repository: "SukramJ/go-testbridge", InstallOptions: map[string]string{"binary": "Binary (release archive)"}})
+	if q.Get(IssueFieldInstallation) != "Binary (release archive)" {
+		t.Errorf("bug, own options: %v", q)
+	}
+	bug.Bridge.Install = "nix"
+	if q = query(bug, Bridge{Repository: "SukramJ/go-testbridge"}); q.Has(IssueFieldInstallation) {
+		t.Errorf("unknown install preselects %q", q.Get(IssueFieldInstallation))
+	}
+
+	rec := f.store.Begin(KindDevice, Begin{Subject: "d", Model: "KEBA P40"})
+	rec.SetDevice(DeviceProfile{Known: true})
+	dev := rec.Finish(nil)
+	dev.Bridge.Install = "addon"
+	q = query(dev, Bridge{Repository: "SukramJ/go-testbridge"})
+	if q.Get("template") != IssueFormDevice || q.Get(IssueFieldModel) != "KEBA P40" || q.Get(IssueFieldVersion) != "1.2.3" || q.Has(IssueFieldInstallation) {
+		t.Errorf("device: %v", q)
+	}
+
+	// The fields stay in the URL when the text does not fit.
+	caps := make([]Capability, 0, 3000)
+	for i := range 3000 {
+		caps = append(caps, Capability{Key: fmt.Sprintf("Feature.%04d.%s", i, strings.Repeat("y", 30)), Type: "int", Value: "1", Coverage: CoverageGeneric})
+	}
+	rec = f.store.Begin(KindDevice, Begin{Subject: "d", Model: "Big"})
+	rec.SetDevice(DeviceProfile{Known: true, Capabilities: caps})
+	big := rec.Finish(nil)
+	u, inline := big.IssueURL(Bridge{Repository: "SukramJ/go-testbridge"})
+	p, _ := url.Parse(u)
+	if inline || p.Query().Get(IssueFieldModel) != "Big" || p.Query().Get(IssueFieldVersion) != "1.2.3" || p.Query().Has(IssueField) {
+		t.Errorf("big: inline=%v %v", inline, p.Query())
 	}
 }
