@@ -5,6 +5,22 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- "Open issue" also prefills the form's `version` (the version and commit
+  of the bridge that cut the report), the bug report's `installation`
+  dropdown and the device-support form's `model`, also when the report
+  text is too large for the URL. `Bridge.InstallOptions` maps
+  `Bridge.Install` to the bridge's own dropdown texts (GitHub preselects
+  an option only on its exact text); nil means `DefaultInstallOptions`
+  (`Home Assistant add-on`, `Docker image`,
+  `Binary / systemd (install.sh)`).
+
+### Changed
+
+- Breaking: `Report.IssueURL` takes the issue target as a `Bridge`
+  (repository and install options) instead of the repository name.
+
 ## [0.6.0] - 2026-12-19
 
 ### Added
