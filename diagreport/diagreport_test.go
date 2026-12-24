@@ -545,6 +545,63 @@ func TestStorePersistsAndPrunes(t *testing.T) {
 	}
 }
 
+// A report the disk refuses stays readable for as long as the list has it,
+// and no longer: the bound per kind holds for the memory as for the files.
+func TestStoreKeepsWhatTheDiskRefuses(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "reports")
+	f := newFixture(t, Options{Dir: dir, Keep: 2})
+	clock := time.Date(2026, 12, 18, 10, 0, 0, 0, time.UTC)
+	f.store.opts.Now = func() time.Time { clock = clock.Add(time.Second); return clock }
+	// Without its directory every write fails, on every platform.
+	if err := os.RemoveAll(dir); err != nil {
+		t.Fatal(err)
+	}
+	ids := make([]string, 0, 4)
+	for i := range 4 {
+		ids = append(ids, f.store.Begin(KindCommand, Begin{Trigger: fmt.Sprint(i)}).Finish(errors.New("x")).ID)
+	}
+	listed := f.store.List(KindCommand)
+	if len(listed) != 2 {
+		t.Fatalf("list: %d reports, want 2", len(listed))
+	}
+	for _, h := range listed {
+		r, err := f.store.Get(h.ID)
+		if err != nil || r.ID != h.ID {
+			t.Errorf("listed report %s: %v", h.ID, err)
+			continue
+		}
+		r.Trigger = "changed"
+		if again, _ := f.store.Get(h.ID); again.Trigger == "changed" {
+			t.Error("Get returns shared state")
+		}
+	}
+	for _, id := range ids[:2] {
+		if _, err := f.store.Get(id); !errors.Is(err, ErrNotFound) {
+			t.Errorf("dropped report %s: %v", id, err)
+		}
+	}
+	if n := len(f.store.mem); n != 2 {
+		t.Errorf("%d reports in memory, want 2", n)
+	}
+
+	// Once the disk takes files again, new reports go there and push the
+	// ones in memory out.
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		f.store.Begin(KindCommand, Begin{}).Finish(errors.New("x"))
+	}
+	if n := len(f.store.mem); n != 0 {
+		t.Errorf("%d reports in memory after the disk came back, want 0", n)
+	}
+	for _, h := range f.store.List(KindCommand) {
+		if _, err := f.store.Get(h.ID); err != nil {
+			t.Errorf("report on disk: %v", err)
+		}
+	}
+}
+
 func TestStoreInMemory(t *testing.T) {
 	s, err := Open(Options{})
 	if err != nil {

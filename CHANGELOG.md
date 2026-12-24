@@ -14,6 +14,19 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Comments and pages: statements about Home Assistant, GitHub, the bridges
   and this module checked against their sources, and corrected.
 
+### Fixed
+
+- A diagnostic report that could not be written to disk (full or read-only)
+  was in the list but could not be opened. It now opens, until newer reports
+  replace it or the bridge restarts.
+- The Diagnostics page showed the wrong advice for a command the bridge
+  cannot route (it said to correct the options and restart) and for a finished
+  recording (it did not say to add it to a request). A bundle can
+  now give a step its own text for one code, `diag.step.<code>.<step id>`,
+  which wins over `diag.step.<step id>`.
+- The start line `web.listening` said `auth=false` when only a password was
+  set, although the dashboard asked for it.
+
 ## [0.7.0] - 2026-12-20
 
 ### Added

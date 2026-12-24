@@ -117,5 +117,7 @@
   "diag.step.check-broker-reachable": "Prüfe Adresse und Port des Brokers, ob er läuft und ob eine Firewall die Bridge blockiert.",
   "diag.step.check-broker-tls": "Prüfe die CA-Datei und ob das Zertifikat des Brokers zu seinem Hostnamen passt.",
   "diag.step.restart-bridge": "Starte die Bridge neu und versuche es erneut.",
-  "diag.step.record-device": "Zeichne optional das Gerät auf, während du es bedienst, und füge den Mitschnitt hinzu."
+  "diag.step.record-device": "Zeichne optional das Gerät auf, während du es bedienst, und füge den Mitschnitt hinzu.",
+  "diag.step.command-unroutable.check-config": "Prüfe Topic und Payload der Automation oder des Skripts, das ihn gesendet hat.",
+  "diag.step.recorded.send-device-report": "Füge ihn einer Anfrage zur Geräteunterstützung hinzu."
 }

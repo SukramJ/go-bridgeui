@@ -187,11 +187,14 @@ func revalidating(next http.Handler) http.Handler {
 	})
 }
 
+// authOn reports whether credentials are configured; either one is enough.
+func (s *Server) authOn() bool { return s.cfg.User != "" || s.cfg.Password != "" }
+
 // withAuth wraps next with HTTP Basic auth when credentials are
 // configured. With no credentials it returns next unchanged so there is
 // zero per-request overhead on an unauthenticated deployment.
 func (s *Server) withAuth(next http.Handler) http.Handler {
-	if s.cfg.User == "" && s.cfg.Password == "" {
+	if !s.authOn() {
 		return next
 	}
 	wantUser := []byte(s.cfg.User)
@@ -366,7 +369,7 @@ func (s *Server) Run(ctx context.Context) error {
 
 	s.log.Info("web.listening",
 		slog.String("bind", s.cfg.Bind),
-		slog.Bool("auth", s.cfg.User != ""))
+		slog.Bool("auth", s.authOn()))
 
 	errc := make(chan error, 1)
 	go func() { errc <- srv.Serve(ln) }()

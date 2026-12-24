@@ -79,7 +79,7 @@ type Store struct {
 
 	mu    sync.Mutex
 	heads []Summary          // every kept report's head
-	mem   map[string]*Report // the reports, when Dir is empty
+	mem   map[string]*Report // the reports that have no file: all without Dir, else those the disk refused
 
 	recMu sync.Mutex
 	recs  map[string]*activeRecording // running learn recordings by id
@@ -156,12 +156,12 @@ func (s *Store) Get(id string) (*Report, error) {
 	}
 	s.mu.Lock()
 	known := slices.ContainsFunc(s.heads, func(h Summary) bool { return h.ID == id })
-	r := s.mem[id]
+	r, inMemory := s.mem[id]
 	s.mu.Unlock()
 	if !known {
 		return nil, ErrNotFound
 	}
-	if s.opts.Dir == "" {
+	if inMemory {
 		return r.clone(), nil
 	}
 	return s.read(id)
@@ -189,21 +189,21 @@ func (s *Store) read(id string) (*Report, error) {
 // keep stores a finished report and drops the oldest of its kind beyond
 // the bound.
 func (s *Store) keep(r *Report) {
+	onDisk := false
 	if s.opts.Dir != "" {
-		if err := s.write(r); err != nil {
+		err := s.write(r)
+		if err != nil {
 			s.log.Warn("diagreport.write_failed", "id", r.ID, "err", err)
-			// Keep it in memory: the list still has it, [Store.Get] reads
-			// the file and does not find it.
-			s.mu.Lock()
-			s.mem[r.ID] = r
-			s.mu.Unlock()
 		}
-	} else {
-		s.mu.Lock()
-		s.mem[r.ID] = r
-		s.mu.Unlock()
+		onDisk = err == nil
 	}
 	s.mu.Lock()
+	if !onDisk {
+		// Without a file the report lives in memory, so the report of a
+		// failure is not lost to a full or read-only disk. sortAndPrune
+		// bounds it like the files.
+		s.mem[r.ID] = r
+	}
 	s.heads = append(s.heads, r.Summary())
 	s.sortAndPrune()
 	s.mu.Unlock()
