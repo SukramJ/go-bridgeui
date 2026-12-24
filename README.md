@@ -5,12 +5,16 @@
 
 The embedded web dashboard of the `go-*2mqtt` bridges —
 [go-mtec2mqtt](https://github.com/SukramJ/go-mtec2mqtt),
-[go-keba2mqtt](https://github.com/SukramJ/go-keba2mqtt) and
-[go-zendure2mqtt](https://github.com/SukramJ/go-zendure2mqtt). It is
+[go-zendure2mqtt](https://github.com/SukramJ/go-zendure2mqtt),
+[go-keba2mqtt](https://github.com/SukramJ/go-keba2mqtt),
+[go-daikin2mqtt](https://github.com/SukramJ/go-daikin2mqtt),
+[go-unifi2mqtt](https://github.com/SukramJ/go-unifi2mqtt),
+[go-homeconnect2mqtt](https://github.com/SukramJ/go-homeconnect2mqtt) and
+[go-eebus2mqtt](https://github.com/SukramJ/go-eebus2mqtt). It is
 maintained once and embedded by each bridge.
 
 - One HTTP server: a REST API, a Server-Sent-Events stream, HTTP Basic
-  auth, a same-origin guard on the write route, hardening headers, write
+  auth, a same-origin guard on the mutating routes, hardening headers, write
   deadlines, and revalidated assets.
 - One single-page app: status & health, recent problems, live values,
   sub-unit cards (battery packs), configuration, and a control list for
@@ -101,8 +105,7 @@ learn recording — with the operation's debug log whatever the console's
 level, a diagnosis (code, who acts, what to try), and two variants: the
 full one without secrets, and the public one with every identifier
 hashed, which goes into an issue inline (`Report.Issue`,
-`Report.IssueURL`). The concept, in German, is
-[`docs/concept-v1-diagnoseberichte.md`](docs/concept-v1-diagnoseberichte.md).
+`Report.IssueURL`).
 
 ```go
 red := diagreport.NewRedactor(cfg.MQTTPassword, cfg.WebPassword)
@@ -140,4 +143,6 @@ make setup   # pinned tooling + git hooks
 make check   # vet + gofumpt + golangci-lint + app.js syntax + tests (-race)
 ```
 
-MIT licensed. See [AI_POLICY.md](AI_POLICY.md) for how AI tools are used here.
+MIT licensed; the default colours are the Home Assistant frontend's, see
+[THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) and
+[docs/provenance.md](docs/provenance.md). See [AI_POLICY.md](AI_POLICY.md) for how AI tools are used here.

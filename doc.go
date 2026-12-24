@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 SukramJ
+// Copyright (C) 2026 The go-bridgeui Authors.
 
 // Package bridgeui is the embedded web dashboard of the go-*2mqtt bridges:
 // one HTTP server and one single-page app, maintained once and embedded by
@@ -9,8 +9,8 @@
 // with their values, the writable items, health and configuration tiles,
 // one write path — describes its page with a [Layout], and adds its own
 // labels as translations. The server does the rest: a small REST API, a
-// Server-Sent-Events stream, HTTP Basic auth, a same-origin guard on the
-// one mutating route, hardening headers, write deadlines and revalidated
+// Server-Sent-Events stream, HTTP Basic auth, a same-origin guard on
+// every mutating route, hardening headers, write deadlines and revalidated
 // assets. The app is hand-written vanilla HTML/CSS/JS, embedded into the
 // binary — no build step, no third-party dependency — and works behind
 // Home Assistant Ingress because every URL it uses is relative.
@@ -26,6 +26,17 @@
 //	GET  /api/events    SSE, "update" events carrying {health, snapshot}
 //	POST /api/write     {device, key, value}, JSON and same-origin only
 //	GET  /i18n/<lang>.json, /, /app.js, /app.css
+//
+// With [Options.Reports], the diagnostic reports; the last four routes, JSON
+// and same-origin only, act with [Options.Onboarding]:
+//
+//	GET  /api/reports               report heads, running recordings
+//	GET  /api/reports/{id}          one report with its issue text and link
+//	GET  /api/reports/{id}/{file}   full.json, public.json, public.md
+//	POST /api/reports               {kind, device}
+//	POST /api/recordings            {device}
+//	POST /api/recordings/{id}/mark  {text, note}
+//	POST /api/recordings/{id}/stop
 //
 // A bridge adds its own routes behind the same auth and hardening with
 // [Options.Routes], and guards a mutating one with [SameOrigin].

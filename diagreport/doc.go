@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 SukramJ
+// Copyright (C) 2026 The go-bridgeui Authors.
 
 // Package diagreport is the diagnostic report of the go-*2mqtt bridges:
 // one versioned record per operation (schema [SchemaID]), the diagnosis
@@ -43,8 +43,8 @@
 // with English default texts; a user interface translates by code and
 // step id.
 //
-// Secrets never enter a report, in any rendering. The [Redactor] works at
-// the source: a log or step attribute whose key names a secret is
+// Secrets are kept out of a report, in every rendering. The [Redactor] works
+// at the source: a log or step attribute whose key names a secret is
 // replaced, every secret value it knows is scrubbed from every text, and
 // "password=…" or "Bearer …" in a text is cut. [Report.Public]
 // additionally replaces every identifier that points at a home or a

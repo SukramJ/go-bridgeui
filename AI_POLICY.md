@@ -121,7 +121,7 @@ contribution and carry full responsibility for it — including correctness, lic
 
 Contributions created autonomously by AI agents — pull requests or issues opened without a human
 having reviewed and understood the content — are not accepted and will be closed. This includes
-contributions that bypass or ignore the issue and pull request templates.
+contributions that leave out what a reviewer needs: what changed, why, and how it was tested.
 
 **Exception:** Deterministic automation configured by the maintainers (e.g. Dependabot,
 release workflows) is not an autonomous AI agent and is explicitly allowed.
@@ -130,7 +130,7 @@ release workflows) is not an autonomous AI agent and is explicitly allowed.
 
 You must be able to explain every change you submit in your own words. During review, answer
 questions from maintainers yourself — **do not use AI to generate answers to review questions.**
-Pull requests that appear to be unreviewed AI output will be closed.
+A pull request nobody has reviewed before opening it is closed.
 
 ### 4. Communication in issues and pull requests
 
@@ -147,7 +147,7 @@ Pull requests that appear to be unreviewed AI output will be closed.
   analysis. The one exception is an analysis a maintainer explicitly asks for — see
   [When a maintainer asks for an analysis](#when-a-maintainer-asks-for-an-analysis).
 
-- Maintainers may hide comments that appear to be unreviewed AI output.
+- Maintainers may hide comments that a tool wrote and nobody reviewed.
 
 ### 5. Bug reports: raw data, not AI conclusions
 
@@ -164,16 +164,15 @@ count.
 
 ### 6. Non-native English speakers
 
-Using AI to improve the grammar or clarity of text you have written yourself is fine and
-encouraged. If you machine-translate longer text, verify the translation for technical accuracy
+You wrote the text and let a tool correct its language: that is welcome. If you machine-translate longer text, verify the translation for technical accuracy
 and consider including your original text in a `<details>` block so reviewers can cross-check.
 
 ## Quality gates apply regardless of origin
 
 Every contribution — human-written, AI-assisted, or anything in between — must pass the same
 gates: `make check` (which runs `go vet ./...`, a `gofumpt` formatting check,
-`golangci-lint run ./...`, and the race-detector test suite `go test -race ./...`), plus the
-fuzz-smoke and e2e jobs in CI. AI assistance does not lower the bar.
+`golangci-lint run ./...`, a syntax check of `app.js`, and the race-detector test suite
+`go test -race ./...`), which CI runs as well. AI assistance does not lower the bar.
 
 ## How this project itself uses AI
 
@@ -185,5 +184,5 @@ point out when they are wrong.
 
 ## Enforcement
 
-Contributions that violate this policy will be closed. Repeated violations may result in being
-blocked from contributing to this repository.
+A contribution that breaks this policy is closed. Whoever keeps breaking it can be blocked from
+this repository.

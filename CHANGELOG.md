@@ -5,6 +5,15 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+
+- The heads of the files name "The go-bridgeui Authors" (`AUTHORS`);
+  `docs/provenance.md` has the rules and `script/headercheck` checks them.
+- `THIRD-PARTY-NOTICES.md` and `licenses/`: `static/app.css` has the default
+  colours of the Home Assistant frontend (Apache-2.0).
+- Comments and pages: statements about Home Assistant, GitHub, the bridges
+  and this module checked against their sources, and corrected.
+
 ## [0.7.0] - 2026-12-20
 
 ### Added
@@ -41,8 +50,8 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
-- Concept §E.3/§H: the head of the last report is published at
-  `<name>/maintenance/report` (owner decision 2026-12-19), not at
+- The head of the last report is published at
+  `<name>/maintenance/report`, not at
   `<name>/diagnostics/last`, which would have been a function outside
   mqtt-smarthome 2.0 that the bridges' migration sweeps do not know.
 
@@ -50,8 +59,8 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
-- Package `diagreport`: per-operation diagnostic reports for the bridges
-  (concept: `docs/concept-v1-diagnoseberichte.md`). A report (schema
+- Package `diagreport`: per-operation diagnostic reports for the bridges.
+  A report (schema
   `go-bridgeui.diagreport/v1`) records one operation — start, connection,
   command, discovery — with its steps and typed error data, its messages
   at header level and the debug log of exactly that operation, whatever

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 SukramJ
+// Copyright (C) 2026 The go-bridgeui Authors.
 //
 // go-bridgeui dashboard logic. Plain ES module-free vanilla JS: load the
 // layout + language, the writable items and the configuration once, then
@@ -1175,6 +1175,10 @@ function initStandaloneTheme() {
   }
 }
 
+// The theme bridge works as that of the sister project go-fabric-ui
+// (ui/src/lib/theme/ha-bridge.ts): the same detection, the same copy of the
+// CSS variables.
+
 // haParentRoot returns Home Assistant's document element when the page is
 // framed by HA, detected positively: framed, with a readable same-origin
 // parent, and either served under the Ingress path or that parent being
@@ -1202,7 +1206,8 @@ function startHATheme() {
   document.documentElement.dataset.embed = "ha";
   const reapply = () => applyHATheme(parentWin, parentRoot);
   try {
-    // HA writes a theme switch onto its root element's style and class.
+    // HA writes a theme switch onto its root element's inline style; its
+    // class is watched as well.
     new MutationObserver(reapply).observe(parentRoot, {
       attributes: true,
       attributeFilter: ["style", "class"],

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 SukramJ
+// Copyright (C) 2026 The go-bridgeui Authors.
 
 package diagreport
 
@@ -13,12 +13,13 @@ import (
 	"time"
 )
 
-// IssueMaxChars caps [Report.Issue]: below GitHub's 65 536-character limit
-// for an issue body, with room for what the user writes around it.
+// IssueMaxChars caps [Report.Issue], in bytes: below GitHub's limit for an
+// issue body (65 536 characters, not verified here), with room for what the user writes around it.
 const IssueMaxChars = 60000
 
-// IssueURLMaxChars caps the URL [Report.IssueURL] builds; a longer one is
-// refused by GitHub or a browser.
+// IssueURLMaxChars caps the URL [Report.IssueURL] builds, so that neither
+// GitHub nor a browser refuses it for its length. It is a cautious value;
+// their exact limits are not verified.
 const IssueURLMaxChars = 7000
 
 // The issue forms a bridge's repository carries, and the id of the field
@@ -315,7 +316,8 @@ func cmpOr(a, b string) string {
 
 // capSize shortens r until its compact JSON is at most maxBytes: the
 // middle of the log first, then of the messages, then of the recording's
-// changes and events, each named in r.Truncated.
+// changes, events and baseline, last the end of the device's capabilities,
+// each named in r.Truncated.
 func capSize(r *Report, maxBytes int) {
 	size := func() int {
 		b, _ := json.Marshal(r)
