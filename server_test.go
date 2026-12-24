@@ -516,6 +516,33 @@ func TestWriteTrickledBodyTimesOut(t *testing.T) {
 // bind failure as a returned error and never logs "web.listening" for a
 // socket it never actually bound — logging readiness ahead of a
 // successful net.Listen would be a lie.
+// Basic auth is on with either credential, and the start line says so.
+func TestListeningLineReportsAuth(t *testing.T) {
+	for _, tc := range []struct {
+		user, password, want string
+	}{
+		{"", "", "auth=false"},
+		{"admin", "", "auth=true"},
+		{"", "secret", "auth=true"},
+		{"admin", "secret", "auth=true"},
+	} {
+		var buf bytes.Buffer
+		srv := New(Options{
+			Bind: "127.0.0.1:0", User: tc.user, Password: tc.password,
+			Logger: slog.New(slog.NewTextHandler(&buf, nil)),
+		}, &fakeBackend{})
+		// A context that is over: Run binds, logs its line and returns.
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		if err := srv.Run(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if out := buf.String(); !strings.Contains(out, "web.listening") || !strings.Contains(out, tc.want) {
+			t.Errorf("user=%q password=%q: want %s in %s", tc.user, tc.password, tc.want, out)
+		}
+	}
+}
+
 func TestRunReturnsBindErrorWithoutLoggingListening(t *testing.T) {
 	// Occupy a port so the second bind attempt (inside Run) fails.
 	ln, err := net.Listen("tcp", "127.0.0.1:0")

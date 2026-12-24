@@ -117,5 +117,7 @@
   "diag.step.check-broker-reachable": "Check the broker's address and port, that it runs, and that no firewall blocks the bridge.",
   "diag.step.check-broker-tls": "Check the CA file and that the broker's certificate matches its host name.",
   "diag.step.restart-bridge": "Restart the bridge and try again.",
-  "diag.step.record-device": "Optionally record the device while you operate it, and add the recording."
+  "diag.step.record-device": "Optionally record the device while you operate it, and add the recording.",
+  "diag.step.command-unroutable.check-config": "Check the topic and payload of the automation or script that sent it.",
+  "diag.step.recorded.send-device-report": "Add it to a device support request."
 }

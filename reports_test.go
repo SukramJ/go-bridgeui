@@ -4,6 +4,7 @@
 package bridgeui
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -11,6 +12,9 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os/exec"
+	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -285,6 +289,80 @@ func TestCommonCatalogTranslated(t *testing.T) {
 				t.Errorf("%s.json lacks %q", lang, k)
 			}
 		}
+	}
+}
+
+// stepText is what the dashboard shows for a step of code: stepText of
+// static/app.js, in Go.
+func stepText(bundle map[string]string, code diagreport.Code, g diagreport.Guide) string {
+	for _, key := range []string{"diag.step." + string(code) + "." + g.ID, "diag.step." + g.ID} {
+		if s, ok := bundle[key]; ok {
+			return s
+		}
+	}
+	return g.Text
+}
+
+// The page shows the text of the bundle, the issue text that of the
+// catalog. In English both say the same, also where two codes give one step
+// a different text; German then needs two texts as well.
+func TestStepTextsFollowTheCatalog(t *testing.T) {
+	bundles := map[string]map[string]string{}
+	for _, lang := range []string{"en", "de"} {
+		b, _ := staticFS.ReadFile("static/i18n/" + lang + ".json")
+		var m map[string]string
+		if err := json.Unmarshal(b, &m); err != nil {
+			t.Fatal(err)
+		}
+		bundles[lang] = m
+	}
+	german := map[string]string{} // English text → German text
+	english := map[string]string{}
+	for code, e := range diagreport.CommonCatalog() {
+		for _, g := range e.Steps {
+			if got := stepText(bundles["en"], code, g); got != g.Text {
+				t.Errorf("%s, step %s: the page shows %q, the catalog says %q", code, g.ID, got, g.Text)
+			}
+			de := stepText(bundles["de"], code, g)
+			if had, ok := german[g.Text]; ok && had != de {
+				t.Errorf("%q has two German texts: %q and %q", g.Text, had, de)
+			}
+			if had, ok := english[de]; ok && had != g.Text {
+				t.Errorf("German %q stands for %q and %q", de, had, g.Text)
+			}
+			german[g.Text], english[de] = de, g.Text
+		}
+	}
+}
+
+// The page itself: the step functions of static/app.js run in node against
+// the real bundle.
+func TestPageStepText(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not found")
+	}
+	src, _ := staticFS.ReadFile("static/app.js")
+	fns := regexp.MustCompile(`(?s)\nfunction (?:diagText|stepText)\(.*?\n}`).FindAll(src, -1)
+	bundle, _ := staticFS.ReadFile("static/i18n/en.json")
+	script := "const I18N = " + string(bundle) + ";\n" + string(bytes.Join(fns, []byte("\n"))) + `
+const step = (code, id) => stepText(code, { id, text: "from the bridge" });
+console.log(JSON.stringify([step("command-unroutable", "check-config"), step("config-invalid", "check-config"), step("x", "own-step")]));`
+	out, err := exec.CommandContext(t.Context(), node, "-e", script).CombinedOutput() //nolint:gosec // G204: node from PATH, our own script
+	if err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	var got []string
+	if err := json.Unmarshal(out, &got); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	want := []string{
+		"Check the topic and payload of the automation or script that sent it.",
+		"Correct the options the report names and restart the bridge.",
+		"from the bridge",
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("got %q, want %q", got, want)
 	}
 }
 

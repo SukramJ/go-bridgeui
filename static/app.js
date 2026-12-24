@@ -745,6 +745,12 @@ function diagText(prefix, id, fallback) {
   return key in I18N ? I18N[key] : fallback || id;
 }
 
+// stepText is the text of one guided step of code: the one written for that
+// code, where a step says something of its own there, else the step's.
+function stepText(code, step) {
+  return diagText("diag.step." + code + ".", step.id, diagText("diag.step.", step.id, step.text));
+}
+
 const RESPONSIBILITY_TONES = { none: "badge-ok", user: "badge-warn", environment: "badge-warn", device: "badge-warn", vendor: "badge-warn", bridge: "badge-err" };
 
 function renderDiag() {
@@ -832,7 +838,7 @@ function renderReport() {
   if ((d.steps || []).length) {
     card.appendChild(el("h4", null, t("diag.stepsTitle")));
     const ol = el("ol", "diag-steps");
-    for (const g of d.steps) ol.appendChild(el("li", null, diagText("diag.step.", g.id, g.text)));
+    for (const g of d.steps) ol.appendChild(el("li", null, stepText(d.code, g)));
     card.appendChild(ol);
   }
   if ((d.evidence || []).length || r.error) {
