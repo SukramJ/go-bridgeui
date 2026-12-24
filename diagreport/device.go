@@ -50,9 +50,9 @@ func Coverages() []Coverage {
 
 // Capability is one thing a device offers: a feature, a data point, a
 // register, a property. Key, Name, Type, Access, Unit, Range and Values
-// describe the product type's schema and stay in the public variant; the
-// current Value stays there only when it is a number, a boolean, a
-// duration or one of Values.
+// describe the product type's schema and stay in the public variant. The
+// current Value stays there too, unless Key names an identifier (a name, a
+// serial, a network) and the value is neither plain nor one of Values.
 type Capability struct {
 	// Key is the device's own name or address for it
 	// ("Cooking.Common.Option.Hood.VentingLevel", "0x1000").

@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: MIT
 # Copyright (C) 2026 The go-bridgeui Authors.
+#
 # go-bridgeui — developer Makefile
 #
-# Tabs are required by GNU make. The whitespace rules below pin sane
-# shell behaviour so a failing recipe step actually aborts the target
+# Tabs are required by GNU make. The shell settings below pin sane
+# behaviour so a failing recipe step actually aborts the target
 # instead of silently moving on.
 
 SHELL := /usr/bin/env bash
@@ -36,8 +37,9 @@ help: ## show this help
 # freeze the answer it gives — the vulnerability database is resolved at run
 # time, so a new advisory still turns the gate red without a commit here.
 #
-# goimports stays on @latest deliberately: it has no gate of its own,
-# gofumpt is the formatting authority.
+# The goimports command serves `make fmt` only and stays on @latest; the
+# import order is checked by golangci-lint, which has goimports built in
+# (.golangci.yaml).
 GOFUMPT_VERSION       ?= v0.12.0
 GOLANGCI_LINT_VERSION ?= v2.14.0
 GOVULNCHECK_VERSION   ?= v1.8.0
@@ -96,14 +98,14 @@ jscheck: ## syntax-check the embedded app.js (needs node; skipped without it)
 	@if command -v node >/dev/null; then node --check static/app.js && echo "app.js ok"; else echo "node not found, skipping"; fi
 
 .PHONY: check
-check: vet fmt-check lint jscheck test ## the pre-commit / pre-push gate
+check: vet fmt-check lint jscheck test ## the local gate (run it before you push)
 
 COVER_MIN ?= 85
 
 .PHONY: cover-check
-cover-check: ## per-package coverage gate (COVER_MIN percent, default 85); NOT part of `check`
+cover-check: ## per-package coverage gate (COVER_MIN percent, default 85; script/ is exempt); NOT part of `check`
 	@status=0; \
-	for pkg in $$($(GO) list ./... | cat); do \
+	for pkg in $$($(GO) list ./... | grep -v '/script/'); do \
 	  profile=$$(mktemp); \
 	  log=$$(mktemp); \
 	  if ! CGO_ENABLED=1 $(GO) test -race -covermode=atomic -coverprofile="$$profile" "$$pkg" >"$$log" 2>&1; then \

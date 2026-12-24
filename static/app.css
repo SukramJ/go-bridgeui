@@ -1,6 +1,7 @@
-/*
 /* SPDX-License-Identifier: MIT */
-/* Copyright (C) 2026 The go-bridgeui Authors. */
+/* Copyright (C) 2026 The go-bridgeui Authors. Portions derived from Home Assistant frontend, Copyright The Home Assistant Authors, Apache-2.0. */
+
+/*
   Styling for the go-bridgeui dashboard of the go-*2mqtt bridges.
   Home Assistant's look: its default light and dark palettes, flat cards
   with a divider border, Roboto. Plain CSS, no framework.
@@ -11,6 +12,11 @@
   sets data-theme from HA's background — so a custom HA theme reaches
   every element. Standalone, data-theme is the viewer's choice (or the
   system preference) and the HA defaults below apply.
+
+  The palettes' values are those of the Home Assistant frontend at
+  637428c6, src/resources/theme/color/color.globals.ts and core.globals.ts;
+  the names of the tokens are this page's own. The light palette's --text-soft
+  is the frontend's --rgb-secondary-text-color.
 */
 
 :root {

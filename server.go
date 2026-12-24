@@ -22,9 +22,8 @@ import (
 	"github.com/SukramJ/go-bridgeui/diagreport"
 )
 
-// staticFS holds the compiled single-page app. It is hand-written
-// vanilla HTML/CSS/JS (no build step) so the asset tree is committed
-// as-is and embedded verbatim.
+// staticFS holds the single-page app: hand-written vanilla HTML/CSS/JS
+// without a build step, embedded as committed.
 //
 // Home-Assistant ingress: HA serves the add-on UI behind a path prefix
 // (…/api/hassio_ingress/<token>/). All asset and API URLs in the SPA are
@@ -113,9 +112,9 @@ func (s *Server) routes() *http.ServeMux {
 	// The i18n bundles are the built-in ones merged with the bridge's
 	// translations, so they are served from memory, not from the tree.
 	mux.HandleFunc("GET /i18n/{file}", s.handleI18n)
-	// POST /api/write mutates a device, so it alone gets the extra
-	// same-origin/Content-Type guard — the GET endpoints below are
-	// read-only and pose no CSRF risk.
+	// A route that changes something gets the same-origin/Content-Type
+	// guard, as the POST routes of [Server.reportRoutes] do; the GET
+	// endpoints are read-only and pose no CSRF risk.
 	mux.Handle("POST /api/write", s.requireSameOriginJSON(http.HandlerFunc(s.handleWrite)))
 	mux.HandleFunc("GET /api/events", s.handleEvents)
 	if s.cfg.Reports != nil {
@@ -147,7 +146,7 @@ func (s *Server) routes() *http.ServeMux {
 // stays the same while the files change, so the browser would keep a stale
 // copy on the strength of a matching ETag. Hashing the content cannot get that
 // wrong. fs.WalkDir visits entries in lexical order, so the result is stable
-// across processes. (Adopted from go-daikin2mqtt.)
+// across processes.
 var assetsETag = func() string {
 	h := fnv.New64a()
 	err := fs.WalkDir(staticFS, ".", func(path string, d fs.DirEntry, err error) error {
@@ -214,20 +213,20 @@ func (s *Server) withAuth(next http.Handler) http.Handler {
 
 // SameOrigin guards a state-changing route against cross-site
 // submissions: the request must be application/json and same-origin. The
-// server applies it to POST /api/write; a bridge wraps its own mutating
+// server applies it to its own POST routes; a bridge wraps its own mutating
 // routes ([Options.Routes]) in it.
 func SameOrigin(next http.Handler) http.Handler {
 	return sameOriginJSON(next)
 }
 
-// requireSameOriginJSON guards state-changing requests (POST /api/write)
+// requireSameOriginJSON guards state-changing requests (the POST routes)
 // against cross-site submissions. A cross-site
 // <form>/fetch POST that skips CORS preflight can only ever carry a
 // "simple" Content-Type (e.g. text/plain) — never application/json —
 // and the browser attaches Basic-Auth credentials automatically, so
 // without this guard a foreign page could trigger a write to a device.
-// Two independent checks close that gap; both are scoped to this one
-// handler so the read-only GET endpoints stay overhead-free.
+// Two independent checks close that gap; the
+// read-only GET endpoints do without them.
 func (s *Server) requireSameOriginJSON(next http.Handler) http.Handler {
 	return sameOriginJSON(next)
 }
@@ -267,11 +266,12 @@ func sameOriginJSON(next http.Handler) http.Handler {
 		//
 		// Sec-Fetch-Site: same-origin is a stronger, browser-guaranteed
 		// signal than the Origin/Host comparison below, so when it is
-		// present this comparison is skipped entirely. That matters
-		// behind the Home Assistant Ingress supervisor proxy, which may
-		// not set X-Forwarded-Host (or may set it to something that
-		// doesn't match the browser's Origin) — without this bypass a
-		// legitimate same-origin request would 403 in that setup.
+		// present this comparison is skipped entirely. Home Assistant's
+		// Ingress passes the Host header on and adds X-Forwarded-Host
+		// when it is missing, but a reverse proxy in front of Home
+		// Assistant may have rewritten both, so that neither matches the
+		// browser's Origin — without this bypass a legitimate same-origin
+		// request would 403 in that setup.
 		if site != "same-origin" {
 			if origin := r.Header.Get("Origin"); origin != "" {
 				originURL, err := url.Parse(origin)

@@ -5,8 +5,8 @@
 #
 # Jobs: lint (go vet + gofumpt + golangci-lint + a syntax check of the
 # embedded app.js), test (race detector across the OS triplet consumers
-# build on). Concurrency cancels stale runs on the same ref so a
-# fast-pushing developer isn't billed for outdated commits.
+# build on). Concurrency cancels stale runs on the same ref,
+# whose commit is outdated.
 name: ci
 
 on:

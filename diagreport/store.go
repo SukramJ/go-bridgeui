@@ -192,8 +192,8 @@ func (s *Store) keep(r *Report) {
 	if s.opts.Dir != "" {
 		if err := s.write(r); err != nil {
 			s.log.Warn("diagreport.write_failed", "id", r.ID, "err", err)
-			// Keep it in memory, so the report of a failure is not lost
-			// to a read-only disk.
+			// Keep it in memory: the list still has it, [Store.Get] reads
+			// the file and does not find it.
 			s.mu.Lock()
 			s.mem[r.ID] = r
 			s.mu.Unlock()

@@ -154,7 +154,8 @@ func (r *Redactor) Attrs(as []Attr) []Attr {
 	return as
 }
 
-// report redacts every text and attribute of rep in place: the second
+// report redacts the error, the attributes, the steps, the sections and the
+// bodies of rep in place: the second
 // line of defence after the capture, for what a bridge put into steps,
 // sections and bodies.
 func (r *Redactor) report(rep *Report) {

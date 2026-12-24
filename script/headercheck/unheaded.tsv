@@ -6,3 +6,5 @@ LICENSE	-	the licence text
 go.mod	-	written by the go command
 script/headercheck/*.tsv	-	a list a check reads
 .gitignore	-	a list of patterns
+licenses/	-	licence texts of others, verbatim
+static/i18n/*.json	-	the texts of the page in one language; JSON has no comments

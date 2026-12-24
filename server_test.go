@@ -336,9 +336,9 @@ func TestWriteAllowsSameOriginAndNoOrigin(t *testing.T) {
 
 // TestWriteAllowsSameOriginViaSecFetchSiteDespiteMismatchedForwardedHost
 // proves that a browser-asserted Sec-Fetch-Site: same-origin bypasses the
-// Origin/Host comparison entirely — needed behind the Home Assistant
-// Ingress supervisor proxy, which may not set X-Forwarded-Host, or may
-// set it to something that doesn't match the browser's Origin.
+// Origin/Host comparison entirely — needed behind a reverse proxy that
+// rewrites Host and X-Forwarded-Host to something that doesn't match the
+// browser's Origin.
 func TestWriteAllowsSameOriginViaSecFetchSiteDespiteMismatchedForwardedHost(t *testing.T) {
 	ts := newTestServer(Options{}, &fakeBackend{})
 	defer ts.Close()

@@ -3,7 +3,8 @@
 ## Project Overview
 
 **go-bridgeui** is the embedded web dashboard of the `go-*2mqtt` bridges
-(go-mtec2mqtt, go-keba2mqtt, go-zendure2mqtt): one HTTP server and one
+(go-mtec2mqtt, go-zendure2mqtt, go-keba2mqtt, go-daikin2mqtt,
+go-unifi2mqtt, go-homeconnect2mqtt, go-eebus2mqtt): one HTTP server and one
 vanilla single-page app, maintained once and embedded by every bridge. It
 is a **library module**: no `main` package, no binaries, no Docker image.
 
@@ -20,8 +21,11 @@ go-zendure2mqtt 0.13.0, and was extracted here.
 - **License: MIT.** Every Go source file starts with:
   ```go
   // SPDX-License-Identifier: MIT
-  // Copyright (C) 2026 SukramJ
+  // Copyright (C) 2026 The go-bridgeui Authors.
   ```
+  (`AUTHORS`); a file with a portion of another project names it on the
+  second line. [`docs/provenance.md`](docs/provenance.md) has the rules for
+  heads and sources, `script/headercheck` checks them with the tests.
 - **Zero third-party dependencies**, frontend included: hand-written
   HTML/CSS/JS under `static/`, embedded with `go:embed`, no build step, no
   CDN. Keep it that way.
@@ -47,7 +51,7 @@ go-zendure2mqtt 0.13.0, and was extracted here.
   must take the bridge's ordinary command path (the same as an MQTT `set`)
   and class its errors with `ErrUnknownDevice`/`ErrNotWritable`/
   `ErrInvalidValue`/`ErrNotReady`. Everything else is a 502 without detail.
-- Hardening (do not weaken): JSON + same-origin guard on the write route,
+- Hardening (do not weaken): JSON + same-origin guard on every POST route,
   security headers, Basic auth with constant-time compare, per-request and
   per-SSE-frame write deadlines, `BaseContext` tied to Run's context,
   content-hash ETag + `no-cache` on assets.
@@ -67,11 +71,12 @@ doc.go           package doc, Version
 model.go         the contract (Backend, Snapshot, Item, Health, Layout, errors)
 server.go        Options, Server, routes, middleware (auth, same-origin, headers, deadlines), ETag, Run
 api.go           JSON handlers, write mapping, SSE stream
+reports.go       diagnostics routes, Onboarding, DeviceReport, DeviceReports
 i18n.go          bundle merge, /i18n handler, LoadTranslations
 notify.go        Notifier, ProblemLog
 static/          index.html, app.js, app.css, i18n/{en,de}.json
 diagreport/      diagnostic reports: frame, Capture (slog), Redactor, Public, Store, renderings, CommonCatalog
-docs/            concepts (German)
+docs/provenance.md  where the files and facts come from; checked by script/headercheck
 *_test.go        handler, hardening, SSE, i18n and helper tests
 ```
 
@@ -80,8 +85,8 @@ docs/            concepts (German)
 ```sh
 make setup       # pinned gofumpt/golangci-lint/govulncheck + goimports, git hooks
 make test        # go test -race -count=1 ./...
-make check       # vet + fmt-check + lint + jscheck + test — the pre-commit/pre-push gate
-make cover-check # per-package coverage gate (COVER_MIN, default 85)
+make check       # vet + fmt-check + lint + jscheck + test — the local gate; no hook runs it
+make cover-check # per-package coverage gate (COVER_MIN, default 85; script/ is exempt)
 make vuln        # govulncheck
 ```
 
@@ -95,5 +100,5 @@ make vuln        # govulncheck
   section to `CHANGELOG.md`, then tag `vx.y.z`; `release-on-tag.yml`
   publishes that section. Bridges pin the exact version.
 - **API stability**: v0.x. A breaking change to the contract means
-  updating go-mtec2mqtt, go-keba2mqtt and go-zendure2mqtt in step.
+  updating the seven bridges in step.
 - **Git hooks**: `make hooks` blocks direct commits on `main`/`master`.
