@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 SukramJ
+// Copyright (C) 2026 The go-bridgeui Authors.
 //
 // go-bridgeui dashboard logic. Plain ES module-free vanilla JS: load the
 // layout + language, the writable items and the configuration once, then

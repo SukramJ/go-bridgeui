@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 SukramJ
+// Copyright (C) 2026 The go-bridgeui Authors.
 
 // Package bridgeui is the embedded web dashboard of the go-*2mqtt bridges:
 // one HTTP server and one single-page app, maintained once and embedded by

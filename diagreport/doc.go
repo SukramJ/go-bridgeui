@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 SukramJ
+// Copyright (C) 2026 The go-bridgeui Authors.
 
 // Package diagreport is the diagnostic report of the go-*2mqtt bridges:
 // one versioned record per operation (schema [SchemaID]), the diagnosis
