@@ -19,6 +19,7 @@
   "status.ok": "Connected",
   "status.degraded": "Degraded",
   "status.starting": "Starting…",
+  "status.lost": "No connection",
   "val.connected": "connected",
   "val.disconnected": "disconnected",
   "val.online": "online",

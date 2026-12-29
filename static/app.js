@@ -158,17 +158,29 @@ function indexItems(list) {
 }
 
 // ---------- SSE ----------
+const STREAM_RETRY_MS = 5000;
+let streamLost = false; // the page shows values from before the loss
+
 function connectSSE() {
   const es = new EventSource("api/events");
   es.addEventListener("update", (ev) => {
     streamDot(true);
+    streamLost = false;
     try {
       render(JSON.parse(ev.data));
     } catch (e) {
       /* ignore malformed frame */
     }
   });
-  es.onerror = () => streamDot(false); // EventSource auto-reconnects
+  es.onerror = () => {
+    streamDot(false);
+    streamLost = true;
+    renderHeader(latest.health, (latest.snapshot.devices || []).find((d) => d.id === selected));
+    // EventSource reconnects by itself after a lost connection only. An HTTP
+    // error closes it for good, such as the 502 of a proxy (Home Assistant's
+    // Ingress) while the bridge restarts.
+    if (es.readyState === EventSource.CLOSED) setTimeout(connectSSE, STREAM_RETRY_MS);
+  };
 }
 
 // ---------- render ----------
@@ -214,6 +226,11 @@ function renderHeader(h, dev) {
   if (h.version) document.getElementById("version").textContent = "v" + h.version;
 
   const badge = document.getElementById("conn-badge");
+  if (streamLost) {
+    badge.className = "badge badge-warn";
+    badge.textContent = t("status.lost");
+    return;
+  }
   const tones = { ok: "badge-ok", degraded: "badge-warn", starting: "badge-neutral" };
   badge.className = "badge " + (tones[h.status] || "badge-neutral");
   badge.textContent = h.status ? t("status." + h.status) : "—";
