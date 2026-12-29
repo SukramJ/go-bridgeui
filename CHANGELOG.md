@@ -5,6 +5,15 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.7.2] - 2026-12-29
+
+### Fixed
+
+- An open dashboard stayed on its old values for good after a restart of the
+  bridge behind a proxy such as Home Assistant's Ingress, and still said
+  "Connected". It now connects again within seconds, and says "No connection"
+  until it has.
+
 ## [0.7.1] - 2026-12-24
 
 ### Changed

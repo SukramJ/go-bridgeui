@@ -19,6 +19,7 @@
   "status.ok": "Verbunden",
   "status.degraded": "Eingeschränkt",
   "status.starting": "Initialisiere…",
+  "status.lost": "Keine Verbindung",
   "val.connected": "verbunden",
   "val.disconnected": "getrennt",
   "val.online": "erreichbar",
