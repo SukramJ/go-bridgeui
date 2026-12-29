@@ -520,7 +520,7 @@ function valueTile(e) {
   const item = el("div", "status-item" + (e.tone ? " tone-" + e.tone : ""));
   item.appendChild(el("div", "label", entryLabel(e)));
   const v = el("div", "value");
-  v.textContent = displayValue(e.key, e.value);
+  v.textContent = e.text ? t(e.text) : displayValue(e.key, e.value);
   if (e.unit) {
     const u = el("span", "unit");
     u.textContent = e.unit;

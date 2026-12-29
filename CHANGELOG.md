@@ -5,6 +5,17 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-29
+
+### Added
+
+- `Entry.Text`: an i18n key (or text) that a data tile shows instead of its
+  value, as `Tile.Text` does for the status tiles.
+
+### Fixed
+
+- A long value without a space ran over the edge of its tile; it now wraps.
+
 ## [0.7.2] - 2026-12-29
 
 ### Fixed
