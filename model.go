@@ -134,6 +134,9 @@ type Entry struct {
 	// Value is a number, string or bool; a select item's value is its
 	// [Option.Value].
 	Value any `json:"value"`
+	// Text is an i18n key (or text) shown instead of Value on the page;
+	// Value stays what the API reports.
+	Text string `json:"text,omitempty"`
 	// Tone colours the value: "ok", "warn", "err" or empty.
 	Tone string `json:"tone,omitempty"`
 }

@@ -43,4 +43,4 @@
 package bridgeui
 
 // Version is the module's release, the fallback asset validator.
-const Version = "0.7.2"
+const Version = "0.8.0"
