@@ -13,15 +13,19 @@
 
 const DEVICE_KEY = "bridgeui-device";
 
-let I18N = {};
+// dict copies obj into an object that inherits nothing. What is looked up by a
+// name from outside needs one: a plain {} already has a "constructor".
+const dict = (obj) => Object.assign(Object.create(null), obj);
+
+let I18N = dict();
 let LANG = "en";
 let LOCALE = "en-US";
 let LAYOUT = { brand: "", product: "", icon: "", sections: [], system_groups: [] };
-let groupSection = {}; // entry group -> section id
-let tableSection = {}; // table id -> section id
+let groupSection = dict(); // entry group -> section id
+let tableSection = dict(); // table id -> section id
 let subSection = null; // id of the section that shows Entry.sub cards
 let items = []; // writable items
-let itemsByKey = {};
+let itemsByKey = dict();
 let latest = { health: {}, snapshot: { devices: [] } };
 let selected = null; // selected device id
 
@@ -46,9 +50,9 @@ async function loadI18n(lang) {
   LOCALE = LANG === "de" ? "de-DE" : "en-US";
   document.documentElement.lang = LANG;
   try {
-    I18N = await fetchJSON("i18n/" + LANG + ".json");
+    I18N = dict(await fetchJSON("i18n/" + LANG + ".json"));
   } catch (e) {
-    I18N = {}; // fall back to raw keys / English HTML defaults
+    I18N = dict(); // fall back to raw keys / English HTML defaults
   }
   applyStaticI18n();
 }
@@ -112,8 +116,8 @@ function applyLayout(layout) {
 
   const host = document.getElementById("data-sections");
   const navControl = document.getElementById("nav-control");
-  groupSection = {};
-  tableSection = {};
+  groupSection = dict();
+  tableSection = dict();
   subSection = null;
   for (const s of LAYOUT.sections || []) {
     for (const g of s.groups || []) groupSection[g] = s.id;
@@ -152,7 +156,7 @@ function applyLayout(layout) {
 
 function indexItems(list) {
   items = list || [];
-  itemsByKey = {};
+  itemsByKey = dict();
   for (const it of items) itemsByKey[it.key] = it;
 }
 
@@ -315,8 +319,8 @@ function renderGroups(dev) {
   for (const c of Object.values(containers)) c.innerHTML = "";
   const entries = (dev && dev.entries) || [];
 
-  const groups = {};
-  const subs = {};
+  const groups = dict();
+  const subs = dict();
   for (const e of entries) {
     if (e.sub && subSection) (subs[e.sub] = subs[e.sub] || []).push(e);
     else (groups[e.group] = groups[e.group] || []).push(e);
@@ -493,7 +497,7 @@ function groupLabel(g) {
 
 function groupAge(dev, g) {
   if (!dev) return null;
-  const at = (dev.group_updated_at && dev.group_updated_at[g]) || dev.updated_at;
+  const at = dict(dev.group_updated_at)[g] || dev.updated_at;
   return isZeroTime(at) ? null : ageSeconds(at);
 }
 
@@ -542,7 +546,7 @@ let controlSig = "";
 function renderControls(dev) {
   showSection("sec-control", items.length > 0);
   const host = document.getElementById("control-list");
-  const values = dev ? currentValues(dev) : {};
+  const values = dev ? currentValues(dev) : dict();
   const mine = dev ? items.filter((it) => !it.device || it.device === dev.id) : [];
   const sig = (dev ? dev.id : "") + "|" + mine.map((it) => it.key).join(",");
   if (sig !== controlSig) {
@@ -558,7 +562,7 @@ function renderControls(dev) {
 
 // currentValues maps a device's entries (no sub-unit entries) by key.
 function currentValues(dev) {
-  const out = {};
+  const out = dict();
   for (const e of dev.entries || []) {
     if (!e.sub) out[e.key] = e.value;
   }
