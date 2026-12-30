@@ -334,6 +334,32 @@ func TestWriteAllowsSameOriginAndNoOrigin(t *testing.T) {
 	}
 }
 
+// An Origin that names no host matches no address of the page, with and
+// without X-Forwarded-Host.
+func TestWriteRejectsOriginWithoutHost(t *testing.T) {
+	ts := newTestServer(Options{}, &fakeBackend{})
+	defer ts.Close()
+
+	for _, origin := range []string{"null", "file://", "https://"} {
+		for _, forwarded := range []string{"", "page.example"} {
+			req, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/write", strings.NewReader(`{"device":"SN1","key":"x","value":1}`))
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("Origin", origin)
+			if forwarded != "" {
+				req.Header.Set("X-Forwarded-Host", forwarded)
+			}
+			res, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_ = res.Body.Close()
+			if res.StatusCode != http.StatusForbidden {
+				t.Errorf("Origin %q, X-Forwarded-Host %q: status = %d, want 403", origin, forwarded, res.StatusCode)
+			}
+		}
+	}
+}
+
 // TestWriteAllowsSameOriginViaSecFetchSiteDespiteMismatchedForwardedHost
 // proves that a browser-asserted Sec-Fetch-Site: same-origin bypasses the
 // Origin/Host comparison entirely — needed behind a reverse proxy that

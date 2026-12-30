@@ -278,7 +278,9 @@ func sameOriginJSON(next http.Handler) http.Handler {
 		if site != "same-origin" {
 			if origin := r.Header.Get("Origin"); origin != "" {
 				originURL, err := url.Parse(origin)
-				if err != nil || (originURL.Host != r.Host && originURL.Host != r.Header.Get("X-Forwarded-Host")) {
+				// "null" and other origins without a host match nothing.
+				if err != nil || originURL.Host == "" ||
+					(originURL.Host != r.Host && originURL.Host != r.Header.Get("X-Forwarded-Host")) {
 					writePlainError(w, http.StatusForbidden, "cross-origin request rejected")
 					return
 				}
