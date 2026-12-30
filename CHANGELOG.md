@@ -5,6 +5,14 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- `diagreport.Redactor.AddRotatingSecret`: values that replace each other while
+  the bridge runs, such as session cookies and access tokens. The newest 64
+  stay known (`diagreport.RotatingSecrets`), so a bridge that runs for months
+  does not collect every token it ever had. `AddSecret` keeps its values for
+  good, as before.
+
 ## [0.10.0] - 2026-12-30
 
 ### Added

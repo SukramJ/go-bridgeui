@@ -51,8 +51,10 @@ var secretTextPatterns = []*regexp.Regexp{
 type Redactor struct {
 	mu     sync.RWMutex
 	values map[string]bool // with the forms of each
-	keys   map[string]bool
-	find   *finder // of values
+	// rotating are the values of AddRotatingSecret, the newest last.
+	rotating []string
+	keys     map[string]bool
+	find     *finder // of values and rotating
 }
 
 // NewRedactor returns a redactor that knows secrets, the secret values of
@@ -63,7 +65,8 @@ func NewRedactor(secrets ...string) *Redactor {
 	return r
 }
 
-// AddSecret adds secret values: a refreshed token, a key read later. Each is
+// AddSecret adds secret values for good: a password, a key read later. Values
+// that replace each other go to [Redactor.AddRotatingSecret]. Each is
 // found as it is and as JSON, Go's %q, a URL, HTML and base64 write it.
 // [Store] and [Capture] also leave it out of what they kept before, when
 // they hand that out; a report's file stays as it was written.
@@ -75,6 +78,7 @@ func (r *Redactor) AddSecret(values ...string) {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	known := len(r.values)
 	for _, v := range values {
 		v = strings.TrimSpace(v)
 		if len(v) < 3 {
@@ -84,9 +88,55 @@ func (r *Redactor) AddSecret(values ...string) {
 			r.values[f] = true
 		}
 	}
-	if len(r.values) > 0 && (r.find == nil || len(r.find.vals) != len(r.values)) {
-		r.find = newFinder(slices.Collect(maps.Keys(r.values)), false)
+	if len(r.values) != known {
+		r.index()
 	}
+}
+
+// RotatingSecrets is how many values of [Redactor.AddRotatingSecret] are kept.
+const RotatingSecrets = 64
+
+// AddRotatingSecret adds values that replace each other while the bridge runs,
+// such as a session cookie or an access token, as [Redactor.AddSecret] does,
+// but only the newest [RotatingSecrets] of them stay known. Where they were
+// removed from a record or a report, they stay removed. A value seen again
+// counts as new.
+func (r *Redactor) AddRotatingSecret(values ...string) {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	changed := false
+	for _, v := range values {
+		v = strings.TrimSpace(v)
+		if len(v) < 3 {
+			continue
+		}
+		if i := slices.Index(r.rotating, v); i >= 0 {
+			r.rotating = append(slices.Delete(r.rotating, i, i+1), v)
+			continue
+		}
+		r.rotating = append(r.rotating, v)
+		changed = true
+	}
+	if over := len(r.rotating) - RotatingSecrets; over > 0 {
+		r.rotating = slices.Delete(r.rotating, 0, over)
+	}
+	if changed {
+		r.index()
+	}
+}
+
+// index rebuilds find. The caller holds mu.
+func (r *Redactor) index() {
+	all := maps.Clone(r.values)
+	for _, v := range r.rotating {
+		for _, f := range secretForms(v) {
+			all[f] = true
+		}
+	}
+	r.find = newFinder(slices.Collect(maps.Keys(all)), false)
 }
 
 // secretForms is v as it is and as a log or an error may write it: as JSON,
