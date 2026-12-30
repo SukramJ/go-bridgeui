@@ -14,8 +14,9 @@ import (
 	"time"
 )
 
-// maxLogRecords bounds one recorder's log capture before the size cap; the
-// oldest records beyond it go first.
+// maxLogRecords bounds one recorder's log capture before the size cap, as
+// does that cap in bytes ([Options.MaxBytes], at least twice
+// [DefaultMaxBytes]); the oldest records beyond either go first.
 const maxLogRecords = 20000
 
 // Begin parameterises [Store.Begin].
@@ -56,6 +57,8 @@ type Recorder struct {
 	done    bool
 	final   *Report
 	dropped int
+	log     logBuffer // r.Log and its size
+	logMax  int       // the bound of log in bytes
 }
 
 // Begin starts recording an operation of kind.
@@ -71,7 +74,7 @@ func (s *Store) Begin(kind Kind, b Begin) *Recorder {
 		r.Environment = append(r.Environment, s.opts.Environment()...)
 	}
 	r.Environment = append(r.Environment, b.Environment...)
-	rec := &Recorder{s: s, subject: b.Subject, global: b.Global, keepLog: b.KeepLog, r: r}
+	rec := &Recorder{s: s, subject: b.Subject, global: b.Global, keepLog: b.KeepLog, r: r, logMax: max(s.maxBytes, 2*DefaultMaxBytes)}
 	if c := s.capture(); c != nil {
 		if b.History > 0 {
 			subject := b.Subject
@@ -79,6 +82,10 @@ func (s *Store) Begin(kind Kind, b Begin) *Recorder {
 				subject = ""
 			}
 			r.Log = c.c.history(subject, now.Add(-b.History))
+			rec.log.recs = r.Log
+			for _, l := range r.Log {
+				rec.log.bytes += recordBytes(l)
+			}
 		}
 		c.c.register(rec)
 	}
@@ -131,6 +138,13 @@ func (r *Recorder) edit(fn func(*Report)) {
 // Identify names values that identify a home or a person (a haId, a
 // serial, a host), with the class their public hash is prefixed with.
 // The public variant hashes them wherever they appear, in free text too.
+//
+// A bridge names every name it knows of its home, in every report: the
+// broker's host, the logins, the devices' names, serials, hosts and networks
+// (SSID), and its own paths outside a container. A pattern finds only what
+// has the form of an identifier ([Report.Public]); an SSID or a user name has
+// none. Leave out a name every installation may have ("mqtt"): hashing it
+// makes the log unreadable.
 func (r *Recorder) Identify(class string, values ...string) {
 	r.edit(func(rep *Report) {
 		for _, v := range values {
@@ -233,12 +247,8 @@ func (r *Recorder) StopRecording(reason string) {
 // addLog appends a captured record, dropping the oldest beyond the bound.
 func (r *Recorder) addLog(rec LogRecord) {
 	r.edit(func(rep *Report) {
-		rep.Log = append(rep.Log, rec)
-		if len(rep.Log) > maxLogRecords {
-			n := len(rep.Log) - maxLogRecords
-			rep.Log = rep.Log[n:]
-			r.dropped += n
-		}
+		r.dropped += r.log.add(rec, maxLogRecords, r.logMax)
+		rep.Log = r.log.recs
 	})
 }
 
@@ -315,7 +325,8 @@ func (st *StepRecorder) Skip(reason string) {
 
 // Finish ends the operation with err (nil on success), classifies it,
 // redacts it, caps it, keeps it in the store and returns a copy of the
-// kept report. A second call returns the same report again; a nil
+// kept report. The error and what the steps quote are cut as log texts are
+// ([Capture]). A second call returns the same report again; a nil
 // recorder returns nil.
 func (r *Recorder) Finish(err error) *Report {
 	if r == nil {
@@ -364,8 +375,12 @@ func (r *Recorder) Finish(err error) *Report {
 	if rep.Device != nil {
 		rep.Device.countCoverage()
 	}
+	r.s.redactor().boundSteps(rep)
 	r.s.redactor().report(rep)
 	classify(rep, err, r.s.catalog, r.s.opts.Classifiers)
+	for i, e := range rep.Diagnosis.Evidence {
+		rep.Diagnosis.Evidence[i] = r.s.redactor().bounded(e, maxTextBytes)
+	}
 	r.s.redactor().report(rep) // the evidence a classifier quoted
 	if rep.Outcome == OutcomeSucceeded && !r.keepLog && rep.Kind != KindDevice && rep.Kind != KindRecording {
 		rep.Log, rep.Messages, rep.Compact = nil, nil, true

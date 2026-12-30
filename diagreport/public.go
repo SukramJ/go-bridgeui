@@ -23,8 +23,12 @@ import (
 // [Recorder.Identify] named and the subject; attribute values by key (an
 // address, a host, a serial, a name) unless the key is a descriptive one
 // or the value a number, a boolean or a duration; and, in every free
-// text, each of those values plus any IP address, MAC address and URL.
-// The model, the firmware, the device's feature schema, the codes and
+// text, each of those values plus what its form gives away: an IP address, a
+// MAC address, a URL, an e-mail address, the user of a home directory, and
+// the host name in a lookup, dial or certificate error. Any other name in a
+// free text (a host elsewhere, a network's SSID, a login, a room) looks like
+// an ordinary word and stays, unless the bridge named it with
+// [Recorder.Identify]. The model, the firmware, the device's feature schema, the codes and
 // the bridge's build stay. The salt and the identifier list are omitted.
 // Public of a public report returns an equal copy.
 func (r *Report) Public() *Report {
@@ -45,6 +49,8 @@ type publicizer struct {
 	salt  []byte
 	known map[string]string // value -> token
 	tok   map[string]bool   // the tokens handed out
+	// learned counts the host names learnHosts added to known.
+	learned int
 }
 
 func newPublicizer(salt []byte) *publicizer {
@@ -184,7 +190,12 @@ func (p *publicizer) report(r *Report) {
 		}
 	}
 
-	s := p.scrubber()
+	p.texts(r, p.learnHosts)
+	p.texts(r, p.scrubber())
+}
+
+// texts replaces every free text of r by s's result.
+func (p *publicizer) texts(r *Report, s func(string) string) {
 	r.Error = s(r.Error)
 	scrubAttrs := func(as []Attr) {
 		for i := range as {
@@ -289,20 +300,11 @@ func plainValue(v string) bool {
 	return false
 }
 
-var (
-	macPattern = regexp.MustCompile(`\b(?:[0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}\b|\b[0-9A-Fa-f]{12}\b`)
-	// ipv4Pattern finds a dotted quad; ipv6Pattern a run with at least two
-	// colons, tried as an address.
-	ipv4Pattern = regexp.MustCompile(`\b(?:\d{1,3}\.){3}\d{1,3}\b`)
-	ipv6Pattern = regexp.MustCompile(`[0-9A-Fa-f]{0,4}(?::[0-9A-Fa-f]{0,4}){2,7}(?:%[A-Za-z0-9_.-]+)?`)
-	urlPattern  = regexp.MustCompile(`\b[A-Za-z][A-Za-z0-9+.-]*://[^\s"'<>|]+`)
-	// opaquePattern finds a long hex run: a key, a token or a digest.
-	opaquePattern = regexp.MustCompile(`\b[0-9A-Fa-f]{32,}\b`)
-)
-
 // scrubber is the free-text replacement: every known identifier, longest
-// first and in any letter case, then any URL (scheme kept, the rest
-// hashed), any long hex run, any MAC and any IP address.
+// first and in any letter case, then what has the form of an identifier: any
+// URL (scheme kept, the rest hashed), any long hex run, any e-mail address,
+// the host names of lookup, dial and certificate errors, the user of a home
+// directory, any MAC and any IP address.
 func (p *publicizer) scrubber() func(string) string {
 	type pair struct{ from, to string }
 	pairs := make([]pair, 0, len(p.known))
@@ -336,26 +338,11 @@ func (p *publicizer) scrubber() func(string) string {
 			v = known.ReplaceAllStringFunc(v, func(m string) string { return to[strings.ToLower(m)] })
 		}
 		v = urlPattern.ReplaceAllStringFunc(v, p.uri)
-		v = opaquePattern.ReplaceAllStringFunc(v, func(m string) string { return p.token("opaque", strings.ToLower(m)) })
-		v = macPattern.ReplaceAllStringFunc(v, func(m string) string {
-			if p.tok[m] || !strings.ContainsAny(m, ":-") && !hasHexLetter(m) {
-				return m // a 12-digit decimal number is no MAC
-			}
-			return p.token("mac", strings.ToLower(m))
-		})
-		v = ipv4Pattern.ReplaceAllStringFunc(v, p.textIP)
-		v = ipv6Pattern.ReplaceAllStringFunc(v, p.textIP)
-		return v
+		v = eachWord(opaquePattern, v, func(m string) string { return p.token("opaque", strings.ToLower(m)) })
+		v = p.homes(p.hosts(p.emails(v)))
+		v = eachWord(ipv4Pattern, p.macs(v), p.textIP)
+		return p.ipv6s(v)
 	}
-}
-
-// textIP hashes m when it is an IP address, and leaves it otherwise.
-func (p *publicizer) textIP(m string) string {
-	a, err := netip.ParseAddr(m)
-	if err != nil {
-		return m
-	}
-	return p.ip(a, m)
 }
 
 // uri hashes a URL's host and path, keeping its scheme.
@@ -365,8 +352,4 @@ func (p *publicizer) uri(m string) string {
 		return p.token("url", m)
 	}
 	return u.Scheme + "://" + p.token("url", m)
-}
-
-func hasHexLetter(s string) bool {
-	return strings.ContainsAny(s, "abcdefABCDEF")
 }

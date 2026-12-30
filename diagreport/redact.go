@@ -46,6 +46,8 @@ type Redactor struct {
 	values []string
 	keys   map[string]bool
 	re     *regexp.Regexp
+	// longest is the length of the longest of values.
+	longest int
 }
 
 // NewRedactor returns a redactor that knows secrets, the secret values of
@@ -80,6 +82,7 @@ func (r *Redactor) AddSecret(values ...string) {
 	r.re = nil
 	if len(alts) > 0 {
 		r.re = regexp.MustCompile(strings.Join(alts, "|"))
+		r.longest = len(r.values[0])
 	}
 }
 

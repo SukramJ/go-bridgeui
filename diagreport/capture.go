@@ -17,6 +17,11 @@ const (
 	DefaultRingSize        = 2000
 	DefaultSubjectRingSize = 500
 	DefaultMaxSubjects     = 64
+
+	// The bounds by bytes: 1 KiB for each of the records the bounds by count
+	// allow.
+	DefaultRingBytes        = 2 << 20
+	DefaultSubjectRingBytes = 512 << 10
 )
 
 // DefaultSubjectKeys are the attribute keys a log record names its
@@ -31,9 +36,16 @@ type CaptureOptions struct {
 	// RingSize bounds the bridge-wide ring of recent records; zero means
 	// [DefaultRingSize].
 	RingSize int
+	// RingBytes bounds what the bridge-wide ring holds in memory, about;
+	// zero means [DefaultRingBytes]. The newest record always stays.
+	RingBytes int
 	// SubjectRingSize bounds each subject's ring; zero means
 	// [DefaultSubjectRingSize].
 	SubjectRingSize int
+	// SubjectRingBytes bounds what each subject's ring holds in memory,
+	// about; zero means [DefaultSubjectRingBytes]. The newest record always
+	// stays.
+	SubjectRingBytes int
 	// MaxSubjects bounds how many subjects keep a ring; the least
 	// recently logged subject's ring goes first. Zero means
 	// [DefaultMaxSubjects].
@@ -58,6 +70,11 @@ type CaptureOptions struct {
 // recorder is bridge-wide. Besides, the capture keeps the newest records
 // bridge-wide and per subject, the history a report cut later
 // ([Begin.History]) starts with.
+//
+// What the capture keeps is bounded: a message or an attribute value beyond
+// 4 KiB is cut, marked with the length it had, and the attributes of a
+// record beyond 64 KiB are left out, their number in "attrs_dropped". The
+// wrapped handler gets every record unchanged.
 type Capture struct {
 	c      *captureCore
 	inner  slog.Handler
@@ -66,14 +83,16 @@ type Capture struct {
 }
 
 type captureCore struct {
-	red     *Redactor
-	keys    []string
-	ringMax int
-	subMax  int
-	maxSubj int
+	red       *Redactor
+	keys      []string
+	ringMax   int
+	ringBytes int
+	subMax    int
+	subBytes  int
+	maxSubj   int
 
 	mu       sync.Mutex
-	ring     []LogRecord
+	ring     logBuffer
 	subjects map[string]*subjectRing
 	seq      uint64 // stamps a subject ring's last use
 	open     map[*Recorder]struct{}
@@ -81,19 +100,21 @@ type captureCore struct {
 
 type subjectRing struct {
 	used uint64
-	recs []LogRecord
+	log  logBuffer
 }
 
 // NewCapture wraps inner.
 func NewCapture(inner slog.Handler, opts CaptureOptions) *Capture {
 	c := &captureCore{
-		red:      opts.Redactor,
-		keys:     opts.SubjectKeys,
-		ringMax:  opts.RingSize,
-		subMax:   opts.SubjectRingSize,
-		maxSubj:  opts.MaxSubjects,
-		subjects: map[string]*subjectRing{},
-		open:     map[*Recorder]struct{}{},
+		red:       opts.Redactor,
+		keys:      opts.SubjectKeys,
+		ringMax:   opts.RingSize,
+		ringBytes: opts.RingBytes,
+		subMax:    opts.SubjectRingSize,
+		subBytes:  opts.SubjectRingBytes,
+		maxSubj:   opts.MaxSubjects,
+		subjects:  map[string]*subjectRing{},
+		open:      map[*Recorder]struct{}{},
 	}
 	if c.keys == nil {
 		c.keys = DefaultSubjectKeys
@@ -101,8 +122,14 @@ func NewCapture(inner slog.Handler, opts CaptureOptions) *Capture {
 	if c.ringMax <= 0 {
 		c.ringMax = DefaultRingSize
 	}
+	if c.ringBytes <= 0 {
+		c.ringBytes = DefaultRingBytes
+	}
 	if c.subMax <= 0 {
 		c.subMax = DefaultSubjectRingSize
+	}
+	if c.subBytes <= 0 {
+		c.subBytes = DefaultSubjectRingBytes
 	}
 	if c.maxSubj <= 0 {
 		c.maxSubj = DefaultMaxSubjects
@@ -149,7 +176,7 @@ func (h *Capture) WithGroup(name string) slog.Handler {
 	return &Capture{c: h.c, inner: h.inner.WithGroup(name), attrs: h.attrs, groups: append(slices.Clone(h.groups), name)}
 }
 
-// capture turns r into a [LogRecord], redacted, and hands it to the rings
+// capture turns r into a [LogRecord], redacted and bounded, and hands it to the rings
 // and the open recorders that want it.
 func (h *Capture) capture(ctx context.Context, r slog.Record) {
 	rec := LogRecord{Time: r.Time, Level: r.Level.String(), Message: r.Message, Attrs: slices.Clone(h.attrs)}
@@ -162,8 +189,8 @@ func (h *Capture) capture(ctx context.Context, r slog.Record) {
 		return true
 	})
 	red := h.c.red
-	rec.Message = red.Text(rec.Message)
-	red.Attrs(rec.Attrs)
+	rec.Message = red.bounded(rec.Message, maxTextBytes)
+	rec.Attrs = red.boundedAttrs(rec.Attrs)
 	subject := h.c.subjectOf(rec.Attrs)
 	var target *Recorder
 	if ctx != nil {
@@ -172,9 +199,9 @@ func (h *Capture) capture(ctx context.Context, r slog.Record) {
 
 	c := h.c
 	c.mu.Lock()
-	c.ring = appendBounded(c.ring, rec, c.ringMax)
+	c.ring.add(rec, c.ringMax, c.ringBytes)
 	if subject != "" {
-		c.subjectRing(subject).recs = appendBounded(c.subjectRing(subject).recs, rec, c.subMax)
+		c.subjectRing(subject).log.add(rec, c.subMax, c.subBytes)
 	}
 	open := make([]*Recorder, 0, len(c.open))
 	for o := range c.open {
@@ -227,13 +254,13 @@ func (c *captureCore) subjectRing(subject string) *subjectRing {
 func (c *captureCore) history(subject string, since time.Time) []LogRecord {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	src := c.ring
+	src := c.ring.recs
 	if subject != "" {
 		s, ok := c.subjects[subject]
 		if !ok {
 			return nil
 		}
-		src = s.recs
+		src = s.log.recs
 	}
 	// Records of concurrent goroutines arrive nearly, not strictly, in
 	// time order: scan from the end.
@@ -261,21 +288,11 @@ func (c *captureCore) unregister(r *Recorder) {
 func (h *Capture) Records(limit int) []LogRecord {
 	h.c.mu.Lock()
 	defer h.c.mu.Unlock()
-	src := h.c.ring
+	src := h.c.ring.recs
 	if limit > 0 && len(src) > limit {
 		src = src[len(src)-limit:]
 	}
 	return slices.Clone(src)
-}
-
-func appendBounded(s []LogRecord, r LogRecord, maxLen int) []LogRecord {
-	s = append(s, r)
-	if len(s) > maxLen {
-		// Re-slicing keeps the backing array; append reallocates it at
-		// the next growth, copying only what is kept.
-		s = s[len(s)-maxLen:]
-	}
-	return s
 }
 
 // flatten appends a, resolved, to dst; a group's attributes as
