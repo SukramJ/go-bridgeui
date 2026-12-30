@@ -61,7 +61,7 @@ None. The page links to GitHub for a prepared issue; the user sends it.
 
 | Check | Covers | Does not cover |
 | --- | --- | --- |
-| `server_test.go`, `host_test.go`, `limits_test.go`, `reports_test.go`, `stream_test.go` | authentication, Host check, same-origin check, deadlines, limit on open streams | a real browser |
+| `server_test.go`, `host_test.go`, `limits_test.go`, `warnings_test.go`, `reports_test.go`, `stream_test.go` | authentication, Host check, same-origin check, deadlines, limit on open streams | a real browser |
 | `TestSecretsInNoRendering` | known secrets in every rendering | secrets nobody registered |
 | gosec through golangci-lint, CodeQL (Go), govulncheck | data flow in Go, advisories | `static/app.js` |
 

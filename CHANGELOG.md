@@ -50,6 +50,12 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   still a value.
 - At most 64 event streams are open at the same time; one more gets a 503, and
   the page tries again.
+- `Server.Run` returns an error when `Options.Bind` is empty. It listened on a
+  random port of every interface.
+- New warnings in the log: `web.open` when the page listens on more than
+  loopback without credentials and without `Options.AllowedPeers`,
+  `web.no_password` when a user has no password, and `web.login_failed` with
+  the address a failed login came from, at most once a minute.
 
 ### Fixed
 

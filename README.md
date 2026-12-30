@@ -98,6 +98,11 @@ AllowedHosts: []string{"nas.local"}, // names without a port
 TrustedProxies: []netip.Prefix{netip.MustParsePrefix("172.30.32.2/32")},
 ```
 
+The log warns when the page is open to the network without credentials
+(`web.open`), when a user has no password (`web.no_password`), and of failed
+logins (`web.login_failed`, at most once a minute, with the address the
+connection came from: behind a proxy, the proxy's).
+
 A trusted proxy is recognised by the address it connects from. `X-Forwarded-*`
 and `X-Ingress-Path` do not count. List a proxy there only when it signs its
 users in and passes the browser's `Host` header on.
