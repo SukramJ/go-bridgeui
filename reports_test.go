@@ -412,3 +412,34 @@ func TestDeviceReportsOneAtATime(t *testing.T) {
 		t.Errorf("unknown device: %+v", list)
 	}
 }
+
+// panickingOnboarding is a bridge whose readers have a bug.
+type panickingOnboarding struct{ fakeOnboarding }
+
+func (*panickingOnboarding) DeviceProfile(context.Context, string) (string, diagreport.DeviceProfile, error) {
+	panic("index out of range")
+}
+
+// TestDeviceReportSurvivesAPanic: a panic in the bridge's reader ends the
+// report, not the process, and the report says where it was.
+func TestDeviceReportSurvivesAPanic(t *testing.T) {
+	st, err := diagreport.Open(diagreport.Options{Bridge: diagreport.Bridge{Name: "test", Version: "1"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := &DeviceReports{Store: st, Onboarding: &panickingOnboarding{}, Logger: slog.New(slog.DiscardHandler)}
+	for range 2 {
+		if !d.Request(context.Background(), "hood") {
+			t.Fatal("request refused")
+		}
+		d.Wait()
+	}
+	list := st.List(diagreport.KindDevice)
+	if len(list) != 2 || list[0].Outcome != diagreport.OutcomeFailed {
+		t.Fatalf("reports: %+v", list)
+	}
+	r, err := st.Get(list[0].ID)
+	if err != nil || !strings.Contains(r.Error, "index out of range") || len(r.Sections) != 1 || !strings.Contains(r.Sections[0].Text, "panickingOnboarding") {
+		t.Errorf("report: %+v %v", r, err)
+	}
+}
