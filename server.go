@@ -20,6 +20,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -39,9 +40,12 @@ var staticFS embed.FS
 
 // Options parameterise the server.
 type Options struct {
-	// Bind is the listen address "host:port".
+	// Bind is the listen address "host:port". [Server.Run] refuses an empty
+	// one.
 	Bind string
-	// User / Password enable HTTP Basic auth when either is non-empty.
+	// User / Password enable HTTP Basic auth when either is non-empty. A
+	// user without a password lets in whoever knows the name;
+	// [Server.Run] warns of it.
 	User     string
 	Password string
 	// AllowedHosts are the names the page is opened by, without a port:
@@ -100,6 +104,8 @@ type Server struct {
 	log     *slog.Logger
 	handler http.Handler
 	bundles map[string][]byte // lang -> merged i18n bundle, built once
+	streams atomic.Int32      // open event streams, see maxStreams
+	logins  loginLog
 
 	reportBusy atomic.Bool // a device report requested over HTTP is being cut
 }
@@ -295,12 +301,47 @@ func (s *Server) withAuth(next http.Handler) http.Handler {
 		userOK := subtle.ConstantTimeCompare([]byte(user), wantUser) == 1
 		passOK := subtle.ConstantTimeCompare([]byte(pass), wantPass) == 1
 		if !ok || !userOK || !passOK {
+			// A browser asks without credentials first; that is no attempt.
+			if r.Header.Get("Authorization") != "" {
+				s.logins.failed(s.log, r.RemoteAddr, time.Now())
+			}
 			w.Header().Set("WWW-Authenticate", `Basic realm="`+s.cfg.Realm+`", charset="UTF-8"`)
 			http.Error(w, "Unauthorized", http.StatusUnauthorized)
 			return
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// loginLogInterval is the least time between two log lines of failed logins,
+// so that neither a script nor a page left open floods the log.
+const loginLogInterval = time.Minute
+
+// loginLog logs failed logins, at most one line per loginLogInterval.
+type loginLog struct {
+	mu       sync.Mutex
+	last     time.Time // the last line
+	unlogged int       // failed logins since then
+}
+
+// failed logs a failed login from remoteAddr, or counts it for the next line.
+// What was typed stays out: people type a password into the wrong field.
+func (l *loginLog) failed(log *slog.Logger, remoteAddr string, now time.Time) {
+	l.mu.Lock()
+	if !l.last.IsZero() && now.Sub(l.last) < loginLogInterval {
+		l.unlogged++
+		l.mu.Unlock()
+		return
+	}
+	unlogged := l.unlogged
+	l.last, l.unlogged = now, 0
+	l.mu.Unlock()
+
+	peer := remoteAddr
+	if host, _, err := net.SplitHostPort(remoteAddr); err == nil {
+		peer = host
+	}
+	log.Warn("web.login_failed", slog.String("peer", peer), slog.Int("unlogged", unlogged))
 }
 
 // SameOrigin guards a state-changing route against cross-site
@@ -451,7 +492,14 @@ func (s *Server) withWriteDeadline(next http.Handler) http.Handler {
 // down gracefully. Returns nil on a clean shutdown; a bind failure
 // surfaces as a non-nil error so the daemon's errgroup tears everything
 // down (a misconfigured port should be loud, not silently ignored).
+//
+// It logs a warning when the page is open to the network without
+// credentials, and when a user has no password.
 func (s *Server) Run(ctx context.Context) error {
+	if s.cfg.Bind == "" {
+		// net.Listen would take a random port on every interface.
+		return errors.New("web: Options.Bind is empty, want host:port")
+	}
 	srv := &http.Server{
 		Addr:              s.cfg.Bind,
 		Handler:           s.handler,
@@ -485,6 +533,16 @@ func (s *Server) Run(ctx context.Context) error {
 	s.log.Info("web.listening",
 		slog.String("bind", s.cfg.Bind),
 		slog.Bool("auth", s.authOn()))
+	if s.openToNetwork(ln.Addr()) {
+		s.log.Warn("web.open",
+			slog.String("bind", s.cfg.Bind),
+			slog.String("hint", "whoever reaches this address can read the page and write through it: "+
+				"set a user and a password, or bind to 127.0.0.1"))
+	}
+	if s.cfg.User != "" && s.cfg.Password == "" {
+		s.log.Warn("web.no_password",
+			slog.String("hint", "a user is set without a password: whoever knows the name gets in with an empty one"))
+	}
 
 	errc := make(chan error, 1)
 	go func() { errc <- srv.Serve(ln) }()
@@ -508,4 +566,11 @@ func (s *Server) Run(ctx context.Context) error {
 		}
 		return err
 	}
+}
+
+// openToNetwork reports whether a server that listens on addr serves other
+// machines without credentials and without a list of peers.
+func (s *Server) openToNetwork(addr net.Addr) bool {
+	tcp, ok := addr.(*net.TCPAddr)
+	return ok && !tcp.IP.IsLoopback() && !s.authOn() && len(s.cfg.AllowedPeers) == 0
 }

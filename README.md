@@ -98,6 +98,11 @@ AllowedHosts: []string{"nas.local"}, // names without a port
 TrustedProxies: []netip.Prefix{netip.MustParsePrefix("172.30.32.2/32")},
 ```
 
+The log warns when the page is open to the network without credentials
+(`web.open`), when a user has no password (`web.no_password`), and of failed
+logins (`web.login_failed`, at most once a minute, with the address the
+connection came from: behind a proxy, the proxy's).
+
 A trusted proxy is recognised by the address it connects from. `X-Forwarded-*`
 and `X-Ingress-Path` do not count. List a proxy there only when it signs its
 users in and passes the browser's `Host` header on.
@@ -121,8 +126,8 @@ section labels through `Options.Translations`.
 | `GET /api/items` | writable items |
 | `GET /api/config` | configuration tiles |
 | `GET /api/ui` | `{language, layout}` |
-| `GET /api/events` | SSE, `update` events carrying `{health, snapshot}` |
-| `POST /api/write` | `{"device", "key", "value"}`, `application/json`, same-origin only |
+| `GET /api/events` | SSE, `update` events carrying `{health, snapshot}`; 503 beyond 64 open streams |
+| `POST /api/write` | `{"device", "key", "value"}`, `value` a string, number or boolean, `application/json`, same-origin only |
 | `GET /i18n/<lang>.json` | built-in + bridge bundle |
 | `GET /api/reports` | report heads, running recordings, issue repository (with `Options.Reports`) |
 | `GET /api/reports/{id}` | `{report, issue, issue_url, issue_inline}` |
@@ -174,6 +179,11 @@ reports := &bridgeui.DeviceReports{Store: store, Onboarding: onboarding}
 // InstanceConfig.Commands:
 //   "report": func(_ context.Context, v publisher.SetValue) { reports.Request(ctx, v.Text) }
 ```
+
+## Security
+
+[Who may open the page](#who-may-open-the-page) says what the page checks.
+Report a vulnerability privately, see [SECURITY.md](SECURITY.md).
 
 ## Development
 

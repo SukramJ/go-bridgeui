@@ -119,7 +119,8 @@ func (s *Server) handleUI(w http.ResponseWriter, _ *http.Request) {
 // writeRequest is the body of POST /api/write: the device ([Device.ID]),
 // the item key ([Item.Key]) and the value. Value is decoded as a raw JSON
 // value so the client may send a number, string or bool — all get
-// normalised to the plain payload an MQTT `set` would carry. A
+// normalised to the plain payload an MQTT `set` would carry; no value,
+// null, a list and an object are refused. A
 // single-device bridge may leave the device out.
 type writeRequest struct {
 	Device string `json:"device"`
@@ -137,7 +138,11 @@ func (s *Server) handleWrite(w http.ResponseWriter, r *http.Request) {
 		s.writeError(w, http.StatusBadRequest, "missing 'key'")
 		return
 	}
-	value := normaliseValue(req.Value)
+	value, ok := normaliseValue(req.Value)
+	if !ok {
+		s.writeError(w, http.StatusBadRequest, "'value' must be a string, a number or a boolean")
+		return
+	}
 
 	err := s.backend.Write(r.Context(), req.Device, req.Key, value)
 	switch {
@@ -174,6 +179,12 @@ func (s *Server) handleWrite(w http.ResponseWriter, r *http.Request) {
 // tests can shorten it.
 var sseWriteTimeout = 15 * time.Second
 
+// maxStreams bounds the event streams that are open at the same time: each
+// one renders the whole state on every change. It is far above what the open
+// pages of a home need, because a client that vanished holds its stream until
+// the connection times out. The page tries again after a refusal.
+const maxStreams = 64
+
 // handleEvents streams Server-Sent Events. It pushes a full liveView on
 // connect, then on every change notification, plus a periodic tick so
 // the uptime counter advances and the connection stays warm through
@@ -181,6 +192,11 @@ var sseWriteTimeout = 15 * time.Second
 func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 	if _, ok := w.(http.Flusher); !ok {
 		s.writeError(w, http.StatusInternalServerError, "streaming unsupported")
+		return
+	}
+	defer s.streams.Add(-1)
+	if s.streams.Add(1) > maxStreams {
+		s.writeError(w, http.StatusServiceUnavailable, "too many open event streams")
 		return
 	}
 	w.Header().Set("Content-Type", "text/event-stream")
@@ -235,27 +251,27 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 
 // normaliseValue renders a decoded JSON value to the plain payload an MQTT
 // `set` carries. json.Number-free: encoding/json gives us
-// float64 for numbers, so format those without a trailing ".000000".
-func normaliseValue(v any) string {
+// float64 for numbers, so format those without a trailing ".000000". ok is
+// false for what is no plain value: null or a missing value, which is not an
+// empty string, a list and an object.
+func normaliseValue(v any) (value string, ok bool) {
 	switch x := v.(type) {
 	case string:
-		return x
+		return x, true
 	case float64:
 		// Integers commonly arrive as float64 (e.g. 3000) — render them
 		// without a decimal point so the int parse branch wins downstream.
 		if x == float64(int64(x)) {
-			return fmt.Sprintf("%d", int64(x))
+			return fmt.Sprintf("%d", int64(x)), true
 		}
-		return fmt.Sprintf("%g", x)
+		return fmt.Sprintf("%g", x), true
 	case bool:
 		if x {
-			return "1"
+			return "1", true
 		}
-		return "0"
-	case nil:
-		return ""
+		return "0", true
 	default:
-		return fmt.Sprintf("%v", x)
+		return "", false
 	}
 }
 
