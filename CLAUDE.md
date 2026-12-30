@@ -85,7 +85,7 @@ docs/provenance.md  where the files and facts come from; checked by script/heade
 ## Development Commands
 
 ```sh
-make setup       # pinned gofumpt/golangci-lint/govulncheck + goimports, git hooks
+make setup       # pinned gofumpt/goimports/golangci-lint/govulncheck, git hooks
 make test        # go test -race -count=1 ./...
 make check       # vet + fmt-check + lint + jscheck + test — the local gate; no hook runs it
 make cover-check # per-package coverage gate (COVER_MIN, default 85; script/ is exempt)
