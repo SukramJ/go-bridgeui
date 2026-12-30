@@ -79,6 +79,9 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   loopback without credentials and without `Options.AllowedPeers`,
   `web.no_password` when a user has no password, and `web.login_failed` with
   the address a failed login came from, at most once a minute.
+- Beyond `diagreport.Options.Keep`, a failed device report or recording goes
+  before those that hold data. The newest report always stays, and of the other
+  kinds the oldest goes as before.
 
 ### Fixed
 

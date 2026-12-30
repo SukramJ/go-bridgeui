@@ -34,7 +34,8 @@ type Options struct {
 	// empty keeps them in memory only. It is created (0700) when missing.
 	Dir string
 	// Keep is how many reports of each kind are kept; zero means
-	// [DefaultKeep].
+	// [DefaultKeep]. Beyond it the oldest goes; of device reports and
+	// recordings, a failed one goes before those that hold data.
 	Keep int
 	// MaxBytes caps one report's full JSON; zero means
 	// [DefaultMaxBytes].
@@ -287,17 +288,45 @@ func (s *Store) write(r *Report) error {
 }
 
 // sortAndPrune sorts the heads newest first and drops each kind's beyond
-// the bound, files and memory included. s.mu is held.
+// the bound, files and memory included: of devices and recordings the failed
+// ones first, which hold no or little data, and then the oldest. The newest
+// always stays: somebody just asked for it. s.mu is held.
 func (s *Store) sortAndPrune() {
 	slices.SortStableFunc(s.heads, func(a, b Summary) int {
 		return cmp.Or(b.Start.Compare(a.Start), strings.Compare(a.ID, b.ID))
 	})
-	count := map[Kind]int{}
+	byKind := map[Kind][]string{} // ids, newest first
+	failed := map[string]bool{}
+	for i := range s.heads {
+		h := &s.heads[i]
+		byKind[h.Kind] = append(byKind[h.Kind], h.ID)
+		failed[h.ID] = h.Outcome == OutcomeFailed && (h.Kind == KindDevice || h.Kind == KindRecording)
+	}
+	drop := map[string]bool{}
+	for _, ids := range byKind {
+		excess := len(ids) - s.keepN
+		if excess <= 0 {
+			continue
+		}
+		last := slices.Clone(ids[1:]) // what goes first at the end
+		slices.SortStableFunc(last, func(a, b string) int {
+			switch {
+			case failed[a] == failed[b]:
+				return 0
+			case failed[b]:
+				return -1
+			default:
+				return 1
+			}
+		})
+		for _, id := range last[max(len(last)-excess, 0):] {
+			drop[id] = true
+		}
+	}
 	kept := s.heads[:0]
 	for i := range s.heads {
 		h := &s.heads[i]
-		count[h.Kind]++
-		if count[h.Kind] <= s.keepN {
+		if !drop[h.ID] {
 			kept = append(kept, *h)
 			continue
 		}
