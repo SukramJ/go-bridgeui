@@ -11,7 +11,10 @@ check holds what they say.
    `637428c6` (`src/resources/theme/color/`, `src/state/themes-mixin.ts`), the
    Ingress path and headers in
    [home-assistant/core](https://github.com/home-assistant/core) at
-   `357c709e39a` (`homeassistant/components/hassio/ingress.py`).
+   `357c709e39a` (`homeassistant/components/hassio/ingress.py`), and the
+   address Ingress connects from in
+   [home-assistant/developers.home-assistant](https://github.com/home-assistant/developers.home-assistant)
+   at `8da484e0aad` (`docs/apps/presentation.md`, "Ingress").
 2. The limits of a GitHub issue body and of a prefilled issue link in
    `diagreport/render.go` are cautious values; GitHub's own are not verified.
    The ids of the form fields and the installation options are those of the

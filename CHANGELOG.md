@@ -11,6 +11,11 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   rings of recent log records hold in memory (default 2 MiB, and 512 KiB per
   subject). An open report keeps at most 4 MiB of log, or
   `Options.MaxBytes` when that is more.
+- `Options.AllowedHosts`: the names the page is opened by.
+- `Options.TrustedProxies`: the addresses of proxies that may name any host,
+  such as Home Assistant's Ingress.
+- `Options.AllowedPeers`: the addresses that may connect, so that an add-on
+  can serve Home Assistant's Ingress only. Without it every address may.
 
 ### Changed
 
@@ -28,6 +33,17 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The documentation says which names a bridge has to give to
   `Recorder.Identify` because no pattern can find them: its broker, logins,
   networks (SSID) and device names.
+- **A bridge may have to act on this.** Without credentials the page answers
+  requests for an IP address, `localhost`, the name in `Options.Bind` and the
+  names in `Options.AllowedHosts`; a request for another name gets a 403 that
+  says so. Opened by a container's or a computer's name, or through a reverse
+  proxy without credentials, the page needs that name in `AllowedHosts`;
+  through Home Assistant's Ingress it needs the Supervisor's address in
+  `TrustedProxies`. With credentials nothing changes.
+- A mutating route refuses a request whose `Origin` names no host (`null`).
+- A request that announces a body has 10 seconds to deliver it on every
+  route, a bridge's own ones included, and also when the answer does not need
+  the body. The event stream and requests without a body have no such limit.
 
 ### Fixed
 
