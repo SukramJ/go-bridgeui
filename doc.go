@@ -25,7 +25,7 @@
 //	GET  /api/ui        {language, layout}
 //	GET  /api/events    SSE, "update" events carrying {health, snapshot}
 //	POST /api/write     {device, key, value}, JSON and same-origin only
-//	GET  /i18n/<lang>.json, /, /app.js, /app.css
+//	GET  /i18n/<lang>.json, /, /app.js, /theme.js, /app.css
 //
 // With [Options.Reports], the diagnostic reports; the last four routes, JSON
 // and same-origin only, act with [Options.Onboarding]:
@@ -43,4 +43,4 @@
 package bridgeui
 
 // Version is the module's release, the fallback asset validator.
-const Version = "0.8.0"
+const Version = "0.9.0"
