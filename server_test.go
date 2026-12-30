@@ -334,6 +334,32 @@ func TestWriteAllowsSameOriginAndNoOrigin(t *testing.T) {
 	}
 }
 
+// An Origin that names no host matches no address of the page, with and
+// without X-Forwarded-Host.
+func TestWriteRejectsOriginWithoutHost(t *testing.T) {
+	ts := newTestServer(Options{}, &fakeBackend{})
+	defer ts.Close()
+
+	for _, origin := range []string{"null", "file://", "https://"} {
+		for _, forwarded := range []string{"", "page.example"} {
+			req, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/write", strings.NewReader(`{"device":"SN1","key":"x","value":1}`))
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("Origin", origin)
+			if forwarded != "" {
+				req.Header.Set("X-Forwarded-Host", forwarded)
+			}
+			res, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_ = res.Body.Close()
+			if res.StatusCode != http.StatusForbidden {
+				t.Errorf("Origin %q, X-Forwarded-Host %q: status = %d, want 403", origin, forwarded, res.StatusCode)
+			}
+		}
+	}
+}
+
 // TestWriteAllowsSameOriginViaSecFetchSiteDespiteMismatchedForwardedHost
 // proves that a browser-asserted Sec-Fetch-Site: same-origin bypasses the
 // Origin/Host comparison entirely — needed behind a reverse proxy that
@@ -479,9 +505,7 @@ func TestSecurityHeadersPresent(t *testing.T) {
 // the handler (and its connection/goroutine) open indefinitely: the
 // per-request read deadline aborts the decode with a 400.
 func TestWriteTrickledBodyTimesOut(t *testing.T) {
-	old := writeBodyTimeout
-	writeBodyTimeout = 200 * time.Millisecond
-	defer func() { writeBodyTimeout = old }()
+	shortBodyTimeout(t, 200*time.Millisecond)
 
 	ts := newTestServer(Options{}, &fakeBackend{})
 	defer ts.Close()
@@ -496,7 +520,7 @@ func TestWriteTrickledBodyTimesOut(t *testing.T) {
 	// fully arrives — exactly the slow-client shape the deadline defends
 	// against.
 	_, err = io.WriteString(conn,
-		"POST /api/write HTTP/1.1\r\nHost: t\r\nContent-Type: application/json\r\nContent-Length: 100\r\n\r\n{\"key\"")
+		"POST /api/write HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: 100\r\n\r\n{\"key\"")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -605,7 +629,7 @@ func TestWriteDeadlineDisconnectsStalledReaderOnNormalRoute(t *testing.T) {
 		// Shrink the receive buffer so the advertised window fills fast.
 		_ = tc.SetReadBuffer(2048)
 	}
-	if _, err := conn.Write([]byte("GET /api/items HTTP/1.1\r\nHost: stalled.test\r\n\r\n")); err != nil {
+	if _, err := conn.Write([]byte("GET /api/items HTTP/1.1\r\nHost: localhost\r\n\r\n")); err != nil {
 		t.Fatal(err)
 	}
 
@@ -724,7 +748,7 @@ func TestSSEStalledClientUnblocksViaWriteDeadline(t *testing.T) {
 		// Shrink the receive buffer so the window fills fast.
 		_ = tc.SetReadBuffer(4096)
 	}
-	if _, err := conn.Write([]byte("GET /api/events HTTP/1.1\r\nHost: stalled.test\r\n\r\n")); err != nil {
+	if _, err := conn.Write([]byte("GET /api/events HTTP/1.1\r\nHost: localhost\r\n\r\n")); err != nil {
 		t.Fatal(err)
 	}
 
