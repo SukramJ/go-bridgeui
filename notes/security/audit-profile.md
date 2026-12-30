@@ -74,6 +74,8 @@ None. The page links to GitHub for a prepared issue; the user sends it.
 | Without credentials the server is open; standalone bridges bind to loopback by default | `Options` in `server.go` |
 | No `X-Frame-Options` and no `frame-ancestors`, because Home Assistant frames the page | `withSecurityHeaders` in `server.go` |
 | Plain HTTP; a proxy provides TLS | `Run` in `server.go` |
+| Failed logins are logged, at most once a minute, and not throttled: behind a proxy or Ingress many users share one address, and a lock would shut them out | README, `web.login_failed` |
+| A user without a password is accepted and logged as a warning; refusing it would stop a bridge that runs today | README, `web.no_password` |
 
 ## Slices
 
