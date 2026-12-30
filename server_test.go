@@ -505,9 +505,7 @@ func TestSecurityHeadersPresent(t *testing.T) {
 // the handler (and its connection/goroutine) open indefinitely: the
 // per-request read deadline aborts the decode with a 400.
 func TestWriteTrickledBodyTimesOut(t *testing.T) {
-	old := writeBodyTimeout
-	writeBodyTimeout = 200 * time.Millisecond
-	defer func() { writeBodyTimeout = old }()
+	shortBodyTimeout(t, 200*time.Millisecond)
 
 	ts := newTestServer(Options{}, &fakeBackend{})
 	defer ts.Close()

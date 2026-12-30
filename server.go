@@ -91,7 +91,7 @@ func New(cfg Options, backend Backend) *Server {
 		cfg.Realm = "bridge"
 	}
 	s := &Server{cfg: cfg, backend: backend, log: log, bundles: buildBundles(cfg.Translations)}
-	s.handler = s.withSecurityHeaders(s.withAuth(s.withWriteDeadline(s.routes())))
+	s.handler = withBodyDeadline(s.withSecurityHeaders(s.withAuth(s.withWriteDeadline(s.routes()))))
 	return s
 }
 
@@ -307,6 +307,30 @@ func (s *Server) withSecurityHeaders(next http.Handler) http.Handler {
 	})
 }
 
+// bodyTimeout bounds how long a client may take to deliver the body it
+// announced. The server's ReadHeaderTimeout only covers the header phase and
+// MaxBytesReader only caps the byte count. A var, not a const, so tests can
+// shorten it.
+var bodyTimeout = 10 * time.Second
+
+// withBodyDeadline sets a read deadline on a request that announces a body.
+// It is the outermost middleware, because net/http reads the rest of a body
+// before it sends an answer, also one of a middleware or of the mux.
+//
+// The deadline ends with the body: net/http lifts it when the body is read to
+// its end, and sets it anew for the next request, so a handler may work
+// longer than that. A request without a body gets none; it would end the
+// event stream.
+func withBodyDeadline(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.ContentLength != 0 {
+			// Best-effort: not every ResponseWriter supports read deadlines.
+			_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(bodyTimeout))
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
 // writeDeadline bounds how long the response write for a normal
 // (non-streaming) request may take, measured from the moment the request
 // enters withWriteDeadline. Without it, a client that stops reading mid
@@ -347,8 +371,8 @@ func (s *Server) Run(ctx context.Context) error {
 		// goroutines and file descriptors forever. This applies only
 		// between requests, so the long-lived SSE stream at /api/events is
 		// unaffected — which is also why ReadTimeout/WriteTimeout must stay
-		// unset (either would kill that stream). The write-endpoint body
-		// read is bounded per-request in handleWrite instead.
+		// unset (either would kill that stream). A request body
+		// is bounded per request in withBodyDeadline instead.
 		IdleTimeout: 120 * time.Second,
 		// Tie every request context to the run context so long-lived
 		// handlers (the SSE stream) observe shutdown. Without this,

@@ -8,6 +8,9 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Changed
 
 - A mutating route refuses a request whose `Origin` names no host (`null`).
+- A request that announces a body has 10 seconds to deliver it on every
+  route, a bridge's own ones included, and also when the answer does not need
+  the body. The event stream and requests without a body have no such limit.
 
 ## [0.8.0] - 2026-12-29
 
