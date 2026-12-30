@@ -87,7 +87,7 @@ docs/provenance.md  where the files and facts come from; checked by script/heade
 ## Development Commands
 
 ```sh
-make setup       # pinned gofumpt/golangci-lint/govulncheck + goimports, git hooks
+make setup       # pinned gofumpt/goimports/golangci-lint/govulncheck, git hooks
 make test        # go test -race -count=1 ./...
 make check       # vet + fmt-check + lint + jscheck + test — the local gate; no hook runs it
 make cover-check # per-package coverage gate (COVER_MIN, default 85; script/ is exempt)
@@ -101,8 +101,8 @@ make vuln        # govulncheck
 - **Commit style**: Conventional Commits with a scope (`feat(ui): …`,
   `fix(server): …`, `chore(deps): …`).
 - **Releases**: bump `Version` in `doc.go`, add a `## [x.y.z] - date`
-  section to `CHANGELOG.md`, then tag `vx.y.z`; `release-on-tag.yml`
-  publishes that section. Bridges pin the exact version.
+  section to `CHANGELOG.md`, then tag the commit on `main` `vx.y.z`;
+  `release-on-tag.yml` tests the tagged tree and publishes that section. Bridges pin the exact version.
 - **API stability**: v0.x. A breaking change to the contract means
   updating the seven bridges in step.
 - **Git hooks**: `make hooks` blocks direct commits on `main`/`master`.

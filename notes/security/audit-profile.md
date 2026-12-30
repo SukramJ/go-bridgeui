@@ -4,6 +4,8 @@ What a security audit of this library starts from. It is the input of the
 owner's `security-audit` method, which several repositories share and which is
 kept outside this one. The page describes structure, assumptions and decisions.
 It never names an open finding.
+Report a vulnerability as [SECURITY.md](../../SECURITY.md) says; its scope is
+not repeated here.
 
 go-bridgeui is a library that puts an HTTP server and a web page into each
 `go-*2mqtt` bridge. The bridge decides address, credentials and what a write does.
