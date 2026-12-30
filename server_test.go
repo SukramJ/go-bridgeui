@@ -520,7 +520,7 @@ func TestWriteTrickledBodyTimesOut(t *testing.T) {
 	// fully arrives — exactly the slow-client shape the deadline defends
 	// against.
 	_, err = io.WriteString(conn,
-		"POST /api/write HTTP/1.1\r\nHost: t\r\nContent-Type: application/json\r\nContent-Length: 100\r\n\r\n{\"key\"")
+		"POST /api/write HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: 100\r\n\r\n{\"key\"")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -629,7 +629,7 @@ func TestWriteDeadlineDisconnectsStalledReaderOnNormalRoute(t *testing.T) {
 		// Shrink the receive buffer so the advertised window fills fast.
 		_ = tc.SetReadBuffer(2048)
 	}
-	if _, err := conn.Write([]byte("GET /api/items HTTP/1.1\r\nHost: stalled.test\r\n\r\n")); err != nil {
+	if _, err := conn.Write([]byte("GET /api/items HTTP/1.1\r\nHost: localhost\r\n\r\n")); err != nil {
 		t.Fatal(err)
 	}
 
@@ -748,7 +748,7 @@ func TestSSEStalledClientUnblocksViaWriteDeadline(t *testing.T) {
 		// Shrink the receive buffer so the window fills fast.
 		_ = tc.SetReadBuffer(4096)
 	}
-	if _, err := conn.Write([]byte("GET /api/events HTTP/1.1\r\nHost: stalled.test\r\n\r\n")); err != nil {
+	if _, err := conn.Write([]byte("GET /api/events HTTP/1.1\r\nHost: localhost\r\n\r\n")); err != nil {
 		t.Fatal(err)
 	}
 

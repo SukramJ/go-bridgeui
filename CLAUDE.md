@@ -52,8 +52,10 @@ go-zendure2mqtt 0.13.0, and was extracted here.
   and class its errors with `ErrUnknownDevice`/`ErrNotWritable`/
   `ErrInvalidValue`/`ErrNotReady`. Everything else is a 502 without detail.
 - Hardening (do not weaken): JSON + same-origin guard on every POST route,
-  security headers, Basic auth with constant-time compare, per-request and
-  per-SSE-frame write deadlines, `BaseContext` tied to Run's context,
+  security headers, Basic auth with constant-time compare, the Host check
+  without credentials (`AllowedHosts`, `TrustedProxies`; never by a
+  forwarding header), a read deadline on every request with a body
+  (outermost middleware), per-request and per-SSE-frame write deadlines, `BaseContext` tied to Run's context,
   content-hash ETag + `no-cache` on assets.
 - Diagnostic reports (`diagreport/`): secrets never enter a report in any
   rendering (`TestSecretsInNoRendering` pins it — extend it with every new
@@ -69,7 +71,7 @@ go-zendure2mqtt 0.13.0, and was extracted here.
 ```
 doc.go           package doc, Version
 model.go         the contract (Backend, Snapshot, Item, Health, Layout, errors)
-server.go        Options, Server, routes, middleware (auth, same-origin, headers, deadlines), ETag, Run
+server.go        Options, Server, routes, middleware (host, auth, same-origin, headers, deadlines), ETag, Run
 api.go           JSON handlers, write mapping, SSE stream
 reports.go       diagnostics routes, Onboarding, DeviceReport, DeviceReports
 i18n.go          bundle merge, /i18n handler, LoadTranslations

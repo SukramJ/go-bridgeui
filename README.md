@@ -14,7 +14,7 @@ The embedded web dashboard of the `go-*2mqtt` bridges —
 maintained once and embedded by each bridge.
 
 - One HTTP server: a REST API, a Server-Sent-Events stream, HTTP Basic
-  auth, a same-origin guard on the mutating routes, hardening headers, write
+  auth, a check of the host name, a same-origin guard on the mutating routes, hardening headers, write
   deadlines, and revalidated assets.
 - One single-page app: status & health, recent problems, live values,
   sub-unit cards (battery packs), configuration, and a control list for
@@ -73,6 +73,30 @@ A bridge with an API of its own registers it through `Options.Routes`. The
 routes run behind the same auth and hardening. A mutating route is wrapped in
 `bridgeui.SameOrigin`. `Options.HealthProbe` makes `/api/health` answer 503
 while the status is not `ok`.
+
+### Who may open the page
+
+With `User` and `Password` set, the page asks for them, whatever name it is
+opened by. Without them it answers requests for its IP address, `localhost`,
+the name in `Bind` and the names in `Options.AllowedHosts`; every other name
+gets a 403.
+
+| The page is opened | set |
+|---|---|
+| by IP address or as `localhost` | nothing |
+| by the name of a container or a computer (`http://bridge:8080`, `http://nas.local:8080`), monitoring included | the name in `AllowedHosts`, or credentials |
+| through a reverse proxy | the name in the `Host` header the proxy sends in `AllowedHosts`, or credentials |
+| through Home Assistant's Ingress | the Supervisor's address in `TrustedProxies` |
+
+```go
+AllowedHosts: []string{"nas.local"}, // names without a port
+// Home Assistant's Ingress connects from this address.
+TrustedProxies: []netip.Prefix{netip.MustParsePrefix("172.30.32.2/32")},
+```
+
+A trusted proxy is recognised by the address it connects from. `X-Forwarded-*`
+and `X-Ingress-Path` do not count. List a proxy there only when it signs its
+users in and passes the browser's `Host` header on.
 
 Labels on tiles and section titles are i18n keys. The built-in bundles
 (`static/i18n`) cover the page chrome. A bridge adds its own group, tile and

@@ -15,8 +15,11 @@ import (
 	"mime"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
+	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/SukramJ/go-bridgeui/diagreport"
@@ -40,6 +43,17 @@ type Options struct {
 	// User / Password enable HTTP Basic auth when either is non-empty.
 	User     string
 	Password string
+	// AllowedHosts are the names the page is opened by, without a port:
+	// a container's or a computer's name, or that of a reverse proxy. A
+	// server without credentials answers requests for an IP address,
+	// localhost, the name in Bind and these names; every other Host
+	// header gets a 403. With credentials the Host header is not looked at.
+	AllowedHosts []string
+	// TrustedProxies are the addresses of proxies that sign their users in
+	// and pass the browser's Host header on, such as Home Assistant's
+	// Ingress (172.30.32.2/32). A connection from one of them may name any
+	// host. Forwarding headers are not looked at.
+	TrustedProxies []netip.Prefix
 	// Realm names the Basic-auth realm, the bridge's name; empty means
 	// "bridge".
 	Realm string
@@ -91,7 +105,7 @@ func New(cfg Options, backend Backend) *Server {
 		cfg.Realm = "bridge"
 	}
 	s := &Server{cfg: cfg, backend: backend, log: log, bundles: buildBundles(cfg.Translations)}
-	s.handler = withBodyDeadline(s.withSecurityHeaders(s.withAuth(s.withWriteDeadline(s.routes()))))
+	s.handler = withBodyDeadline(s.withSecurityHeaders(s.withHostCheck(s.withAuth(s.withWriteDeadline(s.routes())))))
 	return s
 }
 
@@ -185,6 +199,61 @@ func revalidating(next http.Handler) http.Handler {
 		w.Header().Set("ETag", assetsETag)
 		next.ServeHTTP(w, r)
 	})
+}
+
+// hostChecked marks a request whose Host header a server has dealt with, so
+// that a server mounted on its mux does not look at it again.
+type hostChecked struct{}
+
+// withHostCheck answers, without credentials, only requests for an IP
+// address, localhost, the name in Bind and the names in AllowedHosts, and
+// those that come from a trusted proxy.
+func (s *Server) withHostCheck(next http.Handler) http.Handler {
+	names := map[string]bool{"localhost": true}
+	for _, h := range append([]string{s.cfg.Bind}, s.cfg.AllowedHosts...) {
+		if name := hostName(h); name != "" {
+			names[name] = true
+		}
+	}
+	allowed := func(host string) bool {
+		name := hostName(host)
+		_, err := netip.ParseAddr(name)
+		return err == nil || names[name]
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !s.authOn() && r.Context().Value(hostChecked{}) == nil &&
+			!peerIn(s.cfg.TrustedProxies, r.RemoteAddr) && !allowed(r.Host) {
+			writePlainError(w, http.StatusForbidden, "this page answers requests for its IP address, localhost and the names in AllowedHosts: "+
+				"open it by its IP address, add the name to the bridge's allowed hosts, or set a user and a password")
+			return
+		}
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), hostChecked{}, true)))
+	})
+}
+
+// hostName is the name or address in a Host header, a listen address or an
+// entry of AllowedHosts: without port, brackets and final dot, in lower case.
+func hostName(host string) string {
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	} else {
+		host = strings.TrimSuffix(strings.TrimPrefix(host, "["), "]")
+	}
+	return strings.ToLower(strings.TrimSuffix(host, "."))
+}
+
+// peerIn reports whether the peer address of a connection is in one of the
+// prefixes. An IPv4 peer of an IPv6 socket counts as IPv4.
+func peerIn(prefixes []netip.Prefix, remoteAddr string) bool {
+	if len(prefixes) == 0 {
+		return false
+	}
+	peer, err := netip.ParseAddrPort(remoteAddr)
+	if err != nil {
+		return false
+	}
+	addr := peer.Addr().Unmap().WithZone("")
+	return slices.ContainsFunc(prefixes, func(p netip.Prefix) bool { return p.Contains(addr) })
 }
 
 // authOn reports whether credentials are configured; either one is enough.
