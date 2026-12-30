@@ -15,8 +15,11 @@ import (
 	"mime"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
+	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/SukramJ/go-bridgeui/diagreport"
@@ -40,6 +43,23 @@ type Options struct {
 	// User / Password enable HTTP Basic auth when either is non-empty.
 	User     string
 	Password string
+	// AllowedHosts are the names the page is opened by, without a port:
+	// a container's or a computer's name, or that of a reverse proxy. A
+	// server without credentials answers requests for an IP address,
+	// localhost, the name in Bind and these names; every other Host
+	// header gets a 403. With credentials the Host header is not looked at.
+	AllowedHosts []string
+	// TrustedProxies are the addresses of proxies that sign their users in
+	// and pass the browser's Host header on, such as Home Assistant's
+	// Ingress (172.30.32.2/32). A connection from one of them may name any
+	// host. Forwarding headers are not looked at.
+	TrustedProxies []netip.Prefix
+	// AllowedPeers limits which addresses may connect: a request from
+	// another one gets a 403, with and without credentials. It includes
+	// loopback only when that is listed, which a health check in the same
+	// container needs, and a proxy in TrustedProxies is listed here too.
+	// Empty means every address.
+	AllowedPeers []netip.Prefix
 	// Realm names the Basic-auth realm, the bridge's name; empty means
 	// "bridge".
 	Realm string
@@ -91,7 +111,7 @@ func New(cfg Options, backend Backend) *Server {
 		cfg.Realm = "bridge"
 	}
 	s := &Server{cfg: cfg, backend: backend, log: log, bundles: buildBundles(cfg.Translations)}
-	s.handler = s.withSecurityHeaders(s.withAuth(s.withWriteDeadline(s.routes())))
+	s.handler = withBodyDeadline(s.withSecurityHeaders(s.withPeerCheck(s.withHostCheck(s.withAuth(s.withWriteDeadline(s.routes()))))))
 	return s
 }
 
@@ -124,7 +144,7 @@ func (s *Server) routes() *http.ServeMux {
 		s.cfg.Routes(mux)
 	}
 
-	// The SPA: index.html + app.css + app.js. http.FileServerFS serves
+	// The SPA: index.html + app.css + app.js + theme.js. http.FileServerFS serves
 	// "/" as index.html and 404s unknown paths — there is no client-side
 	// routing to fall back for, so the default behaviour is exactly right.
 	sub, err := fs.Sub(staticFS, "static")
@@ -185,6 +205,72 @@ func revalidating(next http.Handler) http.Handler {
 		w.Header().Set("ETag", assetsETag)
 		next.ServeHTTP(w, r)
 	})
+}
+
+// withPeerCheck serves only the addresses in AllowedPeers, when it is set.
+func (s *Server) withPeerCheck(next http.Handler) http.Handler {
+	if len(s.cfg.AllowedPeers) == 0 {
+		return next
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !peerIn(s.cfg.AllowedPeers, r.RemoteAddr) {
+			writePlainError(w, http.StatusForbidden, "this page does not serve your address (AllowedPeers)")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// hostChecked marks a request whose Host header a server has dealt with, so
+// that a server mounted on its mux does not look at it again.
+type hostChecked struct{}
+
+// withHostCheck answers, without credentials, only requests for an IP
+// address, localhost, the name in Bind and the names in AllowedHosts, and
+// those that come from a trusted proxy.
+func (s *Server) withHostCheck(next http.Handler) http.Handler {
+	names := map[string]bool{"localhost": true}
+	for _, h := range append([]string{s.cfg.Bind}, s.cfg.AllowedHosts...) {
+		if name := hostName(h); name != "" {
+			names[name] = true
+		}
+	}
+	allowed := func(host string) bool {
+		name := hostName(host)
+		_, err := netip.ParseAddr(name)
+		return err == nil || names[name]
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !s.authOn() && r.Context().Value(hostChecked{}) == nil &&
+			!peerIn(s.cfg.TrustedProxies, r.RemoteAddr) && !allowed(r.Host) {
+			writePlainError(w, http.StatusForbidden, "this page answers requests for its IP address, localhost and the names in AllowedHosts: "+
+				"open it by its IP address, add the name to the bridge's allowed hosts, or set a user and a password")
+			return
+		}
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), hostChecked{}, true)))
+	})
+}
+
+// hostName is the name or address in a Host header, a listen address or an
+// entry of AllowedHosts: without port, brackets and final dot, in lower case.
+func hostName(host string) string {
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	} else {
+		host = strings.TrimSuffix(strings.TrimPrefix(host, "["), "]")
+	}
+	return strings.ToLower(strings.TrimSuffix(host, "."))
+}
+
+// peerIn reports whether the peer address of a connection is in one of the
+// prefixes. An IPv4 peer of an IPv6 socket counts as IPv4.
+func peerIn(prefixes []netip.Prefix, remoteAddr string) bool {
+	peer, err := netip.ParseAddrPort(remoteAddr)
+	if err != nil {
+		return false
+	}
+	addr := peer.Addr().Unmap().WithZone("")
+	return slices.ContainsFunc(prefixes, func(p netip.Prefix) bool { return p.Contains(addr) })
 }
 
 // authOn reports whether credentials are configured; either one is enough.
@@ -278,7 +364,9 @@ func sameOriginJSON(next http.Handler) http.Handler {
 		if site != "same-origin" {
 			if origin := r.Header.Get("Origin"); origin != "" {
 				originURL, err := url.Parse(origin)
-				if err != nil || (originURL.Host != r.Host && originURL.Host != r.Header.Get("X-Forwarded-Host")) {
+				// "null" and other origins without a host match nothing.
+				if err != nil || originURL.Host == "" ||
+					(originURL.Host != r.Host && originURL.Host != r.Header.Get("X-Forwarded-Host")) {
 					writePlainError(w, http.StatusForbidden, "cross-origin request rejected")
 					return
 				}
@@ -301,6 +389,30 @@ func (s *Server) withSecurityHeaders(next http.Handler) http.Handler {
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("Content-Security-Policy", csp)
+		next.ServeHTTP(w, r)
+	})
+}
+
+// bodyTimeout bounds how long a client may take to deliver the body it
+// announced. The server's ReadHeaderTimeout only covers the header phase and
+// MaxBytesReader only caps the byte count. A var, not a const, so tests can
+// shorten it.
+var bodyTimeout = 10 * time.Second
+
+// withBodyDeadline sets a read deadline on a request that announces a body.
+// It is the outermost middleware, because net/http reads the rest of a body
+// before it sends an answer, also one of a middleware or of the mux.
+//
+// The deadline ends with the body: net/http lifts it when the body is read to
+// its end, and sets it anew for the next request, so a handler may work
+// longer than that. A request without a body gets none; it would end the
+// event stream.
+func withBodyDeadline(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.ContentLength != 0 {
+			// Best-effort: not every ResponseWriter supports read deadlines.
+			_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(bodyTimeout))
+		}
 		next.ServeHTTP(w, r)
 	})
 }
@@ -345,8 +457,8 @@ func (s *Server) Run(ctx context.Context) error {
 		// goroutines and file descriptors forever. This applies only
 		// between requests, so the long-lived SSE stream at /api/events is
 		// unaffected — which is also why ReadTimeout/WriteTimeout must stay
-		// unset (either would kill that stream). The write-endpoint body
-		// read is bounded per-request in handleWrite instead.
+		// unset (either would kill that stream). A request body
+		// is bounded per request in withBodyDeadline instead.
 		IdleTimeout: 120 * time.Second,
 		// Tie every request context to the run context so long-lived
 		// handlers (the SSE stream) observe shutdown. Without this,

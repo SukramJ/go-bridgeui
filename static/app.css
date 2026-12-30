@@ -7,7 +7,7 @@
   with a divider border, Roboto. Plain CSS, no framework.
 
   Every colour is a token below; the rules only reference tokens. Inside
-  Home Assistant's Ingress frame app.js copies HA's live theme onto these
+  Home Assistant's Ingress frame theme.js copies HA's live theme onto these
   tokens as inline :root properties, which win over both palettes, and
   sets data-theme from HA's background — so a custom HA theme reaches
   every element. Standalone, data-theme is the viewer's choice (or the
@@ -38,9 +38,10 @@
   /* Derived tokens. A state colour as text is pulled toward the text
      colour so it stays readable on the card in either mode (HA's warning
      orange alone is about 2:1 on white); hover tints the text colour. */
-  --ok-text: color-mix(in srgb, var(--ok) 65%, var(--text));
-  --warn-text: color-mix(in srgb, var(--warn) 65%, var(--text));
-  --err-text: color-mix(in srgb, var(--err) 65%, var(--text));
+  --ok-text: color-mix(in srgb, var(--ok) 50%, var(--text));
+  --warn-text: color-mix(in srgb, var(--warn) 50%, var(--text));
+  --err-text: color-mix(in srgb, var(--err) 50%, var(--text));
+  --primary-text: color-mix(in srgb, var(--primary) 50%, var(--text));
   --hover: color-mix(in srgb, var(--text) 6%, transparent);
   --selected: color-mix(in srgb, var(--primary) 16%, transparent);
 }
@@ -131,7 +132,7 @@ html, body {
   transition: background .12s, color .12s;
 }
 .nav-item:hover { background: var(--hover); color: var(--text); }
-.nav-item.active { background: var(--selected); color: var(--primary); }
+.nav-item.active { background: var(--selected); color: var(--primary-text); }
 
 .sidebar-foot { display: flex; flex-direction: column; gap: 8px; padding-top: 12px; border-top: 1px solid var(--card-border); }
 
@@ -171,7 +172,7 @@ html, body {
 .badge-ok { background: color-mix(in srgb, var(--ok) 18%, transparent); color: var(--ok-text); }
 .badge-warn { background: color-mix(in srgb, var(--warn) 20%, transparent); color: var(--warn-text); }
 .badge-err { background: color-mix(in srgb, var(--err) 18%, transparent); color: var(--err-text); }
-.badge-neutral { background: color-mix(in srgb, var(--neutral) 20%, transparent); color: var(--text-soft); }
+.badge-neutral { background: color-mix(in srgb, var(--neutral) 20%, transparent); color: var(--text); }
 
 .stream-dot {
   width: 10px; height: 10px; border-radius: 50%;
@@ -339,6 +340,8 @@ html, body {
 }
 .btn:hover { filter: brightness(1.08); }
 .btn:disabled { opacity: .5; cursor: default; }
+.btn-danger { background: color-mix(in srgb, var(--err) 14%, transparent); color: var(--err-text); }
+:is(.btn, .ghost-btn, .nav-item, .chip):focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
 
 .empty { color: var(--text-soft); font-style: italic; padding: 6px 2px; }
 

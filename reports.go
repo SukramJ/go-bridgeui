@@ -138,7 +138,6 @@ func (s *Server) handleReportFile(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) decode(w http.ResponseWriter, r *http.Request, v any) bool {
-	_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(writeBodyTimeout))
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(v); err != nil {
 		s.writeError(w, http.StatusBadRequest, "invalid JSON body: "+err.Error())
 		return false

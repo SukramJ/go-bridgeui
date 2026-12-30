@@ -9,11 +9,14 @@
 // with their values, the writable items, health and configuration tiles,
 // one write path — describes its page with a [Layout], and adds its own
 // labels as translations. The server does the rest: a small REST API, a
-// Server-Sent-Events stream, HTTP Basic auth, a same-origin guard on
-// every mutating route, hardening headers, write deadlines and revalidated
-// assets. The app is hand-written vanilla HTML/CSS/JS, embedded into the
-// binary — no build step, no third-party dependency — and works behind
-// Home Assistant Ingress because every URL it uses is relative.
+// Server-Sent-Events stream, HTTP Basic auth, a check of the host name when
+// there are no credentials ([Options.AllowedHosts], [Options.TrustedProxies]),
+// an optional list of the addresses that may connect ([Options.AllowedPeers]),
+// a same-origin guard on every mutating route, hardening headers, deadlines
+// for bodies and answers, and revalidated assets. The app is hand-written
+// vanilla HTML/CSS/JS, embedded into the binary — no build step, no
+// third-party dependency — and works behind Home Assistant Ingress because
+// every URL it uses is relative.
 //
 // Routes:
 //
@@ -25,7 +28,7 @@
 //	GET  /api/ui        {language, layout}
 //	GET  /api/events    SSE, "update" events carrying {health, snapshot}
 //	POST /api/write     {device, key, value}, JSON and same-origin only
-//	GET  /i18n/<lang>.json, /, /app.js, /app.css
+//	GET  /i18n/<lang>.json, /, /app.js, /theme.js, /app.css
 //
 // With [Options.Reports], the diagnostic reports; the last four routes, JSON
 // and same-origin only, act with [Options.Onboarding]:
@@ -43,4 +46,4 @@
 package bridgeui
 
 // Version is the module's release, the fallback asset validator.
-const Version = "0.8.0"
+const Version = "0.9.0"

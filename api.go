@@ -127,19 +127,7 @@ type writeRequest struct {
 	Value  any    `json:"value"`
 }
 
-// writeBodyTimeout bounds how long a POST /api/write client may take to
-// deliver its request body. The server's ReadHeaderTimeout only covers
-// the header phase and MaxBytesReader only caps the byte count, so
-// without this a client trickling the body would hold the handler (and
-// its connection/goroutine) indefinitely. A var, not a const, so tests
-// can shorten it.
-var writeBodyTimeout = 10 * time.Second
-
 func (s *Server) handleWrite(w http.ResponseWriter, r *http.Request) {
-	// Best-effort: not every ResponseWriter supports read deadlines, and
-	// a failure to set one just means the pre-existing behaviour.
-	_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(writeBodyTimeout))
-
 	var req writeRequest
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req); err != nil {
 		s.writeError(w, http.StatusBadRequest, "invalid JSON body: "+err.Error())
