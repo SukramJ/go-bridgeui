@@ -99,8 +99,8 @@ make vuln        # govulncheck
 - **Commit style**: Conventional Commits with a scope (`feat(ui): …`,
   `fix(server): …`, `chore(deps): …`).
 - **Releases**: bump `Version` in `doc.go`, add a `## [x.y.z] - date`
-  section to `CHANGELOG.md`, then tag `vx.y.z`; `release-on-tag.yml`
-  publishes that section. Bridges pin the exact version.
+  section to `CHANGELOG.md`, then tag the commit on `main` `vx.y.z`;
+  `release-on-tag.yml` tests the tagged tree and publishes that section. Bridges pin the exact version.
 - **API stability**: v0.x. A breaking change to the contract means
   updating the seven bridges in step.
 - **Git hooks**: `make hooks` blocks direct commits on `main`/`master`.
