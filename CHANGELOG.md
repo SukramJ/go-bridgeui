@@ -45,9 +45,23 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - A request that announces a body has 10 seconds to deliver it on every
   route, a bridge's own ones included, and also when the answer does not need
   the body. The event stream and requests without a body have no such limit.
+- `POST /api/write` takes a string, a number or a boolean as `value`. A
+  request without one, and one with `null`, a list or an object, gets a 400;
+  they reached the bridge as an empty string or as Go text. An empty string is
+  still a value.
+- At most 64 event streams are open at the same time; one more gets a 503, and
+  the page tries again.
+- `Server.Run` returns an error when `Options.Bind` is empty. It listened on a
+  random port of every interface.
+- New warnings in the log: `web.open` when the page listens on more than
+  loopback without credentials and without `Options.AllowedPeers`,
+  `web.no_password` when a user has no password, and `web.login_failed` with
+  the address a failed login came from, at most once a minute.
 
 ### Fixed
 
+- A device, network or battery called like a built-in property of a JavaScript
+  object (`constructor`, `toString`) stopped the page from updating.
 - The public variant of a report turned `::` in ordinary text such as
   `foo::bar` into the hash of an address.
 

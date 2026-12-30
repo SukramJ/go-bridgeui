@@ -36,7 +36,7 @@ go-bridgeui is a library that puts an HTTP server and a web page into each
 | --- | --- | --- | --- |
 | Read routes `/api/*`, `/i18n/*`, page assets | standalone: page off, bound to loopback; Home Assistant add-on: page on, reached through Ingress | Basic authentication when a user or password is set | `routes`, `withAuth` in `server.go`, `api.go` |
 | `POST /api/write` | with the page | the same, JSON and same-origin check, 4 KiB body, read deadline | `sameOriginJSON` in `server.go`, `handleWrite` in `api.go` |
-| Event stream `/api/events` | with the page | the same, write deadline per frame | `handleEvents` in `api.go` |
+| Event stream `/api/events` | with the page | the same, write deadline per frame, bounded number of streams | `handleEvents` in `api.go` |
 | Report and recording routes | with `Options.Reports` | the same as read and write routes | `reports.go`, `diagreport/store.go` |
 | Report request over MQTT | with a bridge that wires it | one at a time | `DeviceReports` in `reports.go` |
 | Routes of the bridge | with `Options.Routes` | authentication; `SameOrigin` is the bridge's to apply | `Options` in `server.go` |
@@ -63,7 +63,7 @@ None. The page links to GitHub for a prepared issue; the user sends it.
 
 | Check | Covers | Does not cover |
 | --- | --- | --- |
-| `server_test.go`, `reports_test.go`, `stream_test.go` | authentication, same-origin check, deadlines | DNS rebinding, limits on open streams |
+| `server_test.go`, `host_test.go`, `limits_test.go`, `warnings_test.go`, `reports_test.go`, `stream_test.go` | authentication, Host check, same-origin check, deadlines, limit on open streams | a real browser |
 | `TestSecretsInNoRendering` | known secrets in every rendering | secrets nobody registered |
 | gosec through golangci-lint, CodeQL (Go), govulncheck | data flow in Go, advisories | `static/app.js` |
 
