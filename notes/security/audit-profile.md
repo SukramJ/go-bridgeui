@@ -32,7 +32,7 @@ go-bridgeui is a library that puts an HTTP server and a web page into each
 
 | Entry point | Default | Protection | Code |
 | --- | --- | --- | --- |
-| Read routes `/api/*`, `/i18n/*`, page assets | the bridges ship with the page off and bound to loopback | Basic authentication when a user or password is set | `routes`, `withAuth` in `server.go`, `api.go` |
+| Read routes `/api/*`, `/i18n/*`, page assets | standalone: page off, bound to loopback; Home Assistant add-on: page on, reached through Ingress | Basic authentication when a user or password is set | `routes`, `withAuth` in `server.go`, `api.go` |
 | `POST /api/write` | with the page | the same, JSON and same-origin check, 4 KiB body, read deadline | `sameOriginJSON` in `server.go`, `handleWrite` in `api.go` |
 | Event stream `/api/events` | with the page | the same, write deadline per frame | `handleEvents` in `api.go` |
 | Report and recording routes | with `Options.Reports` | the same as read and write routes | `reports.go`, `diagreport/store.go` |
@@ -69,7 +69,7 @@ None. The page links to GitHub for a prepared issue; the user sends it.
 
 | Decision | Where it is recorded |
 | --- | --- |
-| Without credentials the server is open; the bridges bind to loopback by default | `Options` in `server.go` |
+| Without credentials the server is open; standalone bridges bind to loopback by default | `Options` in `server.go` |
 | No `X-Frame-Options` and no `frame-ancestors`, because Home Assistant frames the page | `withSecurityHeaders` in `server.go` |
 | Plain HTTP; a proxy provides TLS | `Run` in `server.go` |
 
@@ -81,6 +81,6 @@ chain.
 
 | # | Slice | Files | Topics | Last audit |
 | --- | --- | --- | --- | --- |
-| 1 | Server and page | `server.go`, `api.go`, `reports.go`, `i18n.go`, `notify.go`, `model.go`, `static/` | A, C, E, F, J | |
+| 1 | Server and page | `server.go`, `api.go`, `reports.go`, `i18n.go`, `notify.go`, `model.go`, `static/` | A, C, E, F, J | 2026-12-30, `5a9dba7` |
 | 2 | Diagnostic reports | `diagreport/` | F, G, I, J | 2026-12-30, `5a9dba7` |
 | 3 | Delivery | `.github/`, `Makefile`, `script/` | K | 2026-12-30, `5a9dba7` |
