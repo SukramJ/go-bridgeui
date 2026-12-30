@@ -4,9 +4,15 @@
 package diagreport
 
 import (
-	"cmp"
+	"bytes"
+	"encoding/base64"
+	"encoding/json"
+	"html"
+	"maps"
+	"net/url"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 )
@@ -29,11 +35,12 @@ var secretKeys = map[string]bool{
 // secretSuffixes mark a key as a secret by its ending.
 var secretSuffixes = []string{"_password", "_secret", "_token", "_psk", "_apikey", "_api_key", "_passphrase"}
 
-// secretTextPatterns cut a secret a text quotes: "password=…", "token: …",
+// secretTextPatterns cut a secret a text quotes: "password=…", "token: …"
+// (also at the end of a longer name: "mqtt_password=…", "accessToken: …"),
 // "Bearer …", a URL's user info.
 var secretTextPatterns = []*regexp.Regexp{
 	regexp.MustCompile(`(?i)\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]{6,}`),
-	regexp.MustCompile(`(?i)\b(password|passwd|pwd|secret|client_secret|token|access_token|refresh_token|api_?key|app_?key|psk|passphrase)(["']?\s*[:=]\s*["']?)[^\s"'&,;}]+`),
+	regexp.MustCompile(`(?i)(password|passwd|pwd|secret|token|api_?key|app_?key|psk|passphrase)(["']?\s*[:=]\s*["']?)[^\s"'&,;}]+`),
 	regexp.MustCompile(`(?i)(\b[a-z][a-z0-9+.-]*://)[^/\s:@]+:[^/\s@]+@`),
 }
 
@@ -43,22 +50,23 @@ var secretTextPatterns = []*regexp.Regexp{
 // *Redactor removes only what the keys and patterns catch.
 type Redactor struct {
 	mu     sync.RWMutex
-	values []string
+	values map[string]bool // with the forms of each
 	keys   map[string]bool
-	re     *regexp.Regexp
-	// longest is the length of the longest of values.
-	longest int
+	find   *finder // of values
 }
 
 // NewRedactor returns a redactor that knows secrets, the secret values of
 // the configuration: passwords, tokens, keys. Empty values are ignored.
 func NewRedactor(secrets ...string) *Redactor {
-	r := &Redactor{keys: map[string]bool{}}
+	r := &Redactor{values: map[string]bool{}, keys: map[string]bool{}}
 	r.AddSecret(secrets...)
 	return r
 }
 
-// AddSecret adds secret values: a refreshed token, a key read later.
+// AddSecret adds secret values: a refreshed token, a key read later. Each is
+// found as it is and as JSON, Go's %q, a URL, HTML and base64 write it.
+// [Store] and [Capture] also leave it out of what they kept before, when
+// they hand that out; a report's file stays as it was written.
 // Values shorter than three characters are ignored, so a text is not
 // shredded by a trivial password; the key rules still catch them.
 func (r *Redactor) AddSecret(values ...string) {
@@ -69,21 +77,43 @@ func (r *Redactor) AddSecret(values ...string) {
 	defer r.mu.Unlock()
 	for _, v := range values {
 		v = strings.TrimSpace(v)
-		if len(v) < 3 || slices.Contains(r.values, v) {
+		if len(v) < 3 {
 			continue
 		}
-		r.values = append(r.values, v)
+		for _, f := range secretForms(v) {
+			r.values[f] = true
+		}
 	}
-	slices.SortFunc(r.values, func(a, b string) int { return cmp.Or(cmp.Compare(len(b), len(a)), strings.Compare(a, b)) })
-	alts := make([]string, len(r.values))
-	for i, v := range r.values {
-		alts[i] = regexp.QuoteMeta(v)
+	if len(r.values) > 0 && (r.find == nil || len(r.find.vals) != len(r.values)) {
+		r.find = newFinder(slices.Collect(maps.Keys(r.values)), false)
 	}
-	r.re = nil
-	if len(alts) > 0 {
-		r.re = regexp.MustCompile(strings.Join(alts, "|"))
-		r.longest = len(r.values[0])
+}
+
+// secretForms is v as it is and as a log or an error may write it: as JSON,
+// quoted, both one in the other, in a URL, in HTML and as base64.
+func secretForms(v string) []string {
+	jsonForm := func(s string, escapeHTML bool) string {
+		var b bytes.Buffer
+		enc := json.NewEncoder(&b)
+		enc.SetEscapeHTML(escapeHTML)
+		if err := enc.Encode(s); err != nil {
+			return s // a string always encodes
+		}
+		return strings.TrimSuffix(strings.TrimPrefix(b.String(), `"`), "\"\n")
 	}
+	quoted := func(s string) string {
+		q := strconv.Quote(s)
+		return q[1 : len(q)-1]
+	}
+	forms := []string{v, quoted(v)}
+	for _, escapeHTML := range []bool{false, true} {
+		j := jsonForm(v, escapeHTML)
+		forms = append(forms, j, quoted(j), jsonForm(j, escapeHTML))
+	}
+	return append(forms,
+		url.QueryEscape(v), url.PathEscape(v), url.User(v).String(), html.EscapeString(v),
+		// Without the padding, so that both forms are found with it as well.
+		base64.RawStdEncoding.EncodeToString([]byte(v)), base64.RawURLEncoding.EncodeToString([]byte(v)))
 }
 
 // AddSecretKey marks further attribute keys as secret (compared in lower
@@ -124,18 +154,40 @@ func (r *Redactor) Text(s string) string {
 	if s == "" {
 		return s
 	}
-	if r != nil {
-		r.mu.RLock()
-		re := r.re
-		r.mu.RUnlock()
-		if re != nil {
-			s = re.ReplaceAllString(s, Redacted)
-		}
+	s = r.known(s)
+	// Every log text comes through here: look for the words first, which is
+	// far cheaper than the patterns.
+	low := strings.ToLower(s)
+	has := func(words ...string) bool {
+		return slices.ContainsFunc(words, func(w string) bool { return strings.Contains(low, w) })
 	}
-	s = secretTextPatterns[0].ReplaceAllString(s, "$1 "+Redacted)
-	s = secretTextPatterns[1].ReplaceAllString(s, "$1$2"+Redacted)
-	s = secretTextPatterns[2].ReplaceAllString(s, "$1"+Redacted+"@")
+	bearer, named, userInfo := has("bearer", "basic"), has("pass", "pwd", "secret", "token", "key", "psk"), has("://")
+	if bearer {
+		s = secretTextPatterns[0].ReplaceAllString(s, "$1 "+Redacted)
+	}
+	if named {
+		s = secretTextPatterns[1].ReplaceAllString(s, "$1$2"+Redacted)
+	}
+	if userInfo {
+		s = secretTextPatterns[2].ReplaceAllString(s, "$1"+Redacted+"@")
+	}
 	return s
+}
+
+// finder finds the known secret values, nil when there are none.
+func (r *Redactor) finder() *finder {
+	if r == nil {
+		return nil
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.find
+}
+
+// known returns s with every known secret value replaced. For a name, a key or
+// a code this is all: "Basic program" is no login.
+func (r *Redactor) known(s string) string {
+	return r.finder().replace(s, func(string) string { return Redacted })
 }
 
 // Attr returns a with its value redacted: replaced when the key names a
@@ -157,12 +209,15 @@ func (r *Redactor) Attrs(as []Attr) []Attr {
 	return as
 }
 
-// report redacts the error, the attributes, the steps, the sections and the
-// bodies of rep in place: the second
-// line of defence after the capture, for what a bridge put into steps,
-// sections and bodies.
+// report redacts the texts of rep in place, except the names
+// ([Report.names]): the second line of defence after the capture, for what a
+// bridge put into steps, sections and bodies.
 func (r *Redactor) report(rep *Report) {
 	rep.Error = r.Text(rep.Error)
+	rep.Subject = r.known(rep.Subject)
+	for i := range rep.Identifiers {
+		rep.Identifiers[i].Value = r.known(rep.Identifiers[i].Value)
+	}
 	r.Attrs(rep.Environment)
 	for i := range rep.Steps {
 		s := &rep.Steps[i]
@@ -184,6 +239,7 @@ func (r *Redactor) report(rep *Report) {
 		r.Attrs(rep.Findings[i].Attrs)
 	}
 	for i := range rep.Sections {
+		rep.Sections[i].Title = r.known(rep.Sections[i].Title)
 		rep.Sections[i].Text = r.Text(rep.Sections[i].Text)
 		r.Attrs(rep.Sections[i].Attrs)
 	}
@@ -194,7 +250,10 @@ func (r *Redactor) report(rep *Report) {
 			if r.SecretKey(c.Key) {
 				c.Value = Redacted
 			}
-			c.Value = r.Text(c.Value)
+			c.Value, c.Reason, c.Mapping = r.Text(c.Value), r.Text(c.Reason), r.Text(c.Mapping)
+			for j := range c.Entities {
+				c.Entities[j].ObjectID = r.known(c.Entities[j].ObjectID)
+			}
 		}
 	}
 	if rc := rep.Recording; rc != nil {

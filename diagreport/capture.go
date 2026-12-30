@@ -5,11 +5,15 @@ package diagreport
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
+	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 // Defaults of [CaptureOptions].
@@ -284,15 +288,26 @@ func (c *captureCore) unregister(r *Recorder) {
 }
 
 // Records returns the newest bridge-wide records, oldest first, at most
-// limit (all when limit ≤ 0): for a bridge's own log view.
+// limit (all when limit ≤ 0): for a bridge's own log view. They are the
+// caller's, and without the secrets the redactor learned since.
 func (h *Capture) Records(limit int) []LogRecord {
 	h.c.mu.Lock()
-	defer h.c.mu.Unlock()
 	src := h.c.ring.recs
 	if limit > 0 && len(src) > limit {
 		src = src[len(src)-limit:]
 	}
-	return slices.Clone(src)
+	recs := slices.Clone(src)
+	h.c.mu.Unlock()
+	red := h.c.red
+	for i := range recs {
+		r := &recs[i]
+		r.Message = red.Text(r.Message)
+		r.Attrs = red.Attrs(slices.Clone(r.Attrs)) // the ring's stay as they are
+		for j := range r.Attrs {
+			r.Attrs[j].Key = red.known(r.Attrs[j].Key)
+		}
+	}
+	return recs
 }
 
 // flatten appends a, resolved, to dst; a group's attributes as
@@ -314,5 +329,25 @@ func flatten(dst []Attr, prefix string, a slog.Attr) []Attr {
 		}
 		return dst
 	}
-	return append(dst, Attr{Key: key, Value: a.Value.String()})
+	return append(dst, Attr{Key: key, Value: valueText(a.Value)})
+}
+
+// valueText is v's text. Bytes without a text of their own (a payload, but not
+// a net.IP) are text, quoted when they are no UTF-8, rather than a list of
+// numbers, in which nothing would be found.
+func valueText(v slog.Value) string {
+	if v.Kind() == slog.KindAny {
+		switch v.Any().(type) {
+		case fmt.Stringer, fmt.Formatter, error:
+		default:
+			if rv := reflect.ValueOf(v.Any()); rv.Kind() == reflect.Slice && rv.Type().Elem().Kind() == reflect.Uint8 {
+				b := rv.Bytes()
+				if !utf8.Valid(b) {
+					return strconv.Quote(string(b))
+				}
+				return string(b)
+			}
+		}
+	}
+	return v.String()
 }

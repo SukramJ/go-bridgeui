@@ -372,16 +372,20 @@ func (r *Recorder) Finish(err error) *Report {
 	if dropped > 0 {
 		rep.Truncated = append(rep.Truncated, Truncation{Part: "log", Dropped: dropped})
 	}
+	// The log records belong to the capture's rings and to other recorders as
+	// well, attributes and bodies perhaps to the bridge: work on a copy.
+	rep = rep.clone()
 	if rep.Device != nil {
 		rep.Device.countCoverage()
 	}
-	r.s.redactor().boundSteps(rep)
+	r.s.redactor().boundTexts(rep)
 	r.s.redactor().report(rep)
 	classify(rep, err, r.s.catalog, r.s.opts.Classifiers)
 	for i, e := range rep.Diagnosis.Evidence {
 		rep.Diagnosis.Evidence[i] = r.s.redactor().bounded(e, maxTextBytes)
 	}
-	r.s.redactor().report(rep) // the evidence a classifier quoted
+	r.s.redactor().report(rep)      // the evidence a classifier quoted
+	rep.names(r.s.redactor().known) // after the classifiers, which know steps and checks by name
 	if rep.Outcome == OutcomeSucceeded && !r.keepLog && rep.Kind != KindDevice && rep.Kind != KindRecording {
 		rep.Log, rep.Messages, rep.Compact = nil, nil, true
 	}

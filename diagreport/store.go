@@ -138,18 +138,22 @@ func (s *Store) Catalog() Catalog { return s.catalog }
 // List returns the kept reports' heads of kind, newest first; an empty
 // kind lists every kind.
 func (s *Store) List(kind Kind) []Summary {
+	red := s.redactor()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	out := make([]Summary, 0, len(s.heads))
 	for i := range s.heads {
 		if kind == "" || s.heads[i].Kind == kind {
-			out = append(out, s.heads[i])
+			h := s.heads[i]
+			h.Subject, h.Model, h.Trigger = red.known(h.Subject), red.known(h.Model), red.known(h.Trigger)
+			out = append(out, h)
 		}
 	}
 	return out
 }
 
-// Get returns the kept report id, full variant.
+// Get returns the kept report id, full variant, without the secrets the
+// redactor learned after the report was kept.
 func (s *Store) Get(id string) (*Report, error) {
 	if !validID.MatchString(id) {
 		return nil, ErrNotFound
@@ -162,9 +166,16 @@ func (s *Store) Get(id string) (*Report, error) {
 		return nil, ErrNotFound
 	}
 	if inMemory {
-		return r.clone(), nil
+		r = r.clone()
+	} else {
+		var err error
+		if r, err = s.read(id); err != nil {
+			return nil, err
+		}
 	}
-	return s.read(id)
+	s.redactor().report(r)
+	r.names(s.redactor().known)
+	return r, nil
 }
 
 func (s *Store) read(id string) (*Report, error) {

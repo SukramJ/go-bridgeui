@@ -52,7 +52,8 @@ func Coverages() []Coverage {
 // register, a property. Key, Name, Type, Access, Unit, Range and Values
 // describe the product type's schema and stay in the public variant. The
 // current Value stays there too, unless Key names an identifier (a name, a
-// serial, a network) and the value is neither plain nor one of Values.
+// serial, a network, a place) and the value is neither a boolean, a short
+// number nor one of Values.
 type Capability struct {
 	// Key is the device's own name or address for it
 	// ("Cooking.Common.Option.Hood.VentingLevel", "0x1000").
