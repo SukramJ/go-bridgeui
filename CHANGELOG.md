@@ -5,6 +5,8 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-30
+
 ### Added
 
 - `Options.AuthorizeWrite`: a bridge decides by the request whether it may write
