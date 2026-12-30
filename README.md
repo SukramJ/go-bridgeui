@@ -112,6 +112,27 @@ without credentials. An add-on that serves only Ingress sets it to the
 Supervisor's address, and adds `127.0.0.0/8` when a health check in the
 container asks the page.
 
+### Who may write
+
+Whoever may open the page may write through it. A bridge whose writes need
+more decides that itself with `Options.AuthorizeWrite`:
+
+```go
+AuthorizeWrite: func(r *http.Request) error {
+	if !mayWrite(r) { // the bridge's own rule
+		return errors.New("set a user and a password to change values")
+	}
+	return nil
+},
+```
+
+The server asks it for `POST /api/write` after its own checks and before it
+reads the body, so the function can refuse a request but not let one in that
+the server refuses. An error is a 403. The page shows its text, and the log has
+it as `web.write_refused`, at most once a minute. The page shows the controls to
+every visitor. The report and recording routes and the bridge's own routes do
+not ask the function.
+
 Labels on tiles and section titles are i18n keys. The built-in bundles
 (`static/i18n`) cover the page chrome. A bridge adds its own group, tile and
 section labels through `Options.Translations`.
@@ -127,7 +148,7 @@ section labels through `Options.Translations`.
 | `GET /api/config` | configuration tiles |
 | `GET /api/ui` | `{language, layout}` |
 | `GET /api/events` | SSE, `update` events carrying `{health, snapshot}`; 503 beyond 64 open streams |
-| `POST /api/write` | `{"device", "key", "value"}`, `value` a string, number or boolean, `application/json`, same-origin only |
+| `POST /api/write` | `{"device", "key", "value"}`, `value` a string, number or boolean, `application/json`, same-origin only; 403 when `Options.AuthorizeWrite` refuses |
 | `GET /i18n/<lang>.json` | built-in + bridge bundle |
 | `GET /api/reports` | report heads, running recordings, issue repository (with `Options.Reports`) |
 | `GET /api/reports/{id}` | `{report, issue, issue_url, issue_inline}` |

@@ -115,13 +115,13 @@ func TestFailedLoginIsLogged(t *testing.T) {
 // The line after a pause carries how many failed logins had none.
 func TestFailedLoginsBetweenLinesAreCounted(t *testing.T) {
 	var buf bytes.Buffer
-	var l loginLog
+	var l refusalLog
 	log := slog.New(slog.NewTextHandler(&buf, nil))
 	start := time.Now()
 	for i := range 5 {
-		l.failed(log, testPeer, start.Add(time.Duration(i)*time.Second))
+		l.add(log, "web.login_failed", testPeer, start.Add(time.Duration(i)*time.Second))
 	}
-	l.failed(log, testPeer, start.Add(loginLogInterval))
+	l.add(log, "web.login_failed", testPeer, start.Add(refusalLogInterval))
 	lines := strings.Split(strings.TrimSpace(buf.String()), "\n")
 	if len(lines) != 2 || !strings.Contains(lines[0], "unlogged=0") || !strings.Contains(lines[1], "unlogged=4") {
 		t.Errorf("lines = %q", lines)

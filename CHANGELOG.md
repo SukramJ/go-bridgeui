@@ -5,6 +5,15 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- `Options.AuthorizeWrite`: a bridge decides by the request whether it may write
+  through the dashboard (`POST /api/write`). The server asks it after its own
+  checks and before it reads the body. An error is a 403 with its text, and
+  `web.write_refused` in the log, at most once a minute. Without it nothing
+  changes. With it the `web.open` warning no longer says that whoever reaches
+  the page can write.
+
 ## [0.11.0] - 2026-12-30
 
 ### Added
