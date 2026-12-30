@@ -47,6 +47,8 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- A device, network or battery called like a built-in property of a JavaScript
+  object (`constructor`, `toString`) stopped the page from updating.
 - The public variant of a report turned `::` in ordinary text such as
   `foo::bar` into the hash of an address.
 
