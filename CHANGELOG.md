@@ -5,6 +5,22 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-30
+
+### Added
+
+- `theme.js`: light and dark, and Home Assistant's theme, for the pages a
+  bridge serves itself. A page that uses `app.css` loads it in its head;
+  without it the page has no colours and is unreadable in dark mode. The
+  dashboard uses the same file.
+- `.btn-danger` for a button that refuses or removes something.
+
+### Changed
+
+- A button or link reached by keyboard shows a focus ring.
+- State colours as text, the active navigation entry and the neutral badge have
+  more contrast, at least 4.5:1 in Home Assistant's light and dark theme.
+
 ## [0.8.0] - 2026-12-29
 
 ### Added

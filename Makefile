@@ -94,8 +94,8 @@ tidy: ## sync go.mod / go.sum
 	$(GO) mod tidy
 
 .PHONY: jscheck
-jscheck: ## syntax-check the embedded app.js (needs node; skipped without it)
-	@if command -v node >/dev/null; then node --check static/app.js && echo "app.js ok"; else echo "node not found, skipping"; fi
+jscheck: ## syntax-check the embedded scripts (needs node; skipped without it)
+	@if command -v node >/dev/null; then for f in static/*.js; do node --check "$$f"; done && echo "scripts ok"; else echo "node not found, skipping"; fi
 
 .PHONY: check
 check: vet fmt-check lint jscheck test ## the local gate (run it before you push)
