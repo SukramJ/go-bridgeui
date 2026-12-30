@@ -55,7 +55,8 @@
 //
 // [Store] keeps the newest reports per kind in a directory, so a report
 // survives the restart that often follows a failure; a successful
-// operation is kept compact, without log and messages. A report is capped
+// operation is kept compact, without log and messages. A long log text is
+// cut as it is captured ([Capture]), and a report is capped
 // at [DefaultMaxBytes]; [Report.Issue] is capped at [IssueMaxChars], below
 // GitHub's limit for an issue body.
 //

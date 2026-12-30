@@ -5,6 +5,23 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- `diagreport.CaptureOptions.RingBytes` and `SubjectRingBytes`: what the
+  rings of recent log records hold in memory (default 2 MiB, and 512 KiB per
+  subject). An open report keeps at most 4 MiB of log, or
+  `Options.MaxBytes` when that is more.
+
+### Changed
+
+- Diagnostic reports keep long log texts cut: a message or an attribute value
+  beyond 4 KiB ends in `… [cut, <n> bytes in all]`, a record beyond 64 KiB
+  leaves out further attributes (`attrs_dropped` has their number), and
+  invalid UTF-8 is replaced. A report's error, its evidence and the texts of
+  its steps are cut alike. The console and any other wrapped handler still get
+  every record unchanged. A bridge that logs a whole payload for a report now
+  has its first 4 KiB there; a `Section` is not cut.
+
 ## [0.8.0] - 2026-12-29
 
 ### Added
