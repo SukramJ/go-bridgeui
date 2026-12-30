@@ -82,5 +82,5 @@ chain.
 | # | Slice | Files | Topics | Last audit |
 | --- | --- | --- | --- | --- |
 | 1 | Server and page | `server.go`, `api.go`, `reports.go`, `i18n.go`, `notify.go`, `model.go`, `static/` | A, C, E, F, J | |
-| 2 | Diagnostic reports | `diagreport/` | F, G, I, J | |
+| 2 | Diagnostic reports | `diagreport/` | F, G, I, J | 2026-12-30, `5a9dba7` |
 | 3 | Delivery | `.github/`, `Makefile`, `script/` | K | 2026-12-30, `5a9dba7` |
