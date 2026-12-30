@@ -478,7 +478,7 @@ func TestRecording(t *testing.T) {
 		t.Fatalf("recording: %+v %+v", r.Diagnosis, r.Recording)
 	}
 	md := r.Markdown(Full)
-	for _, want := range []string{"### Recording", "▶ chose stage 3", "`FanOff` → `FanStage03`", "event `ProgramStarted`", "push"} {
+	for _, want := range []string{"### Recording", "**▶** `chose stage 3", "`FanOff` → `FanStage03`", "event `ProgramStarted`", "push"} {
 		if !strings.Contains(md, want) {
 			t.Errorf("markdown lacks %q:\n%s", want, md)
 		}

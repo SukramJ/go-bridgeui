@@ -106,6 +106,8 @@ type Server struct {
 	bundles map[string][]byte // lang -> merged i18n bundle, built once
 	streams atomic.Int32      // open event streams, see maxStreams
 	logins  loginLog
+
+	reportBusy atomic.Bool // a device report requested over HTTP is being cut
 }
 
 // New builds a Server. It does not bind a socket — call [Server.Run].

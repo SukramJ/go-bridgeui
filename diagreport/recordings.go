@@ -6,6 +6,8 @@ package diagreport
 import (
 	"context"
 	"errors"
+	"fmt"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"time"
@@ -61,7 +63,8 @@ type activeRecording struct {
 // by [Store.StopRecording] or after limit (zero means
 // [DefaultRecordingLimit], at most [MaxRecordingLimit]). It returns the
 // recording's id, which is also its report's. A watch that fails ends the
-// recording at once, its report kept with the error. The recording
+// recording at once, its report kept with the error; so does one that
+// panics. The limit counts from here, also while watch starts. The recording
 // outlives ctx (a request's): it keeps ctx's values, not its end.
 func (s *Store) StartRecording(ctx context.Context, b Begin, limit time.Duration, watch Watch) (string, error) {
 	limit = min(cmpOrDuration(limit, DefaultRecordingLimit), MaxRecordingLimit)
@@ -76,15 +79,24 @@ func (s *Store) StartRecording(ctx context.Context, b Begin, limit time.Duration
 	rec.Identify("device", b.Subject)
 	rec.StartRecording(nil, limit, 0)
 	ctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	id := rec.ID()
 	a := &activeRecording{rec: rec, cancel: cancel}
-	s.recs[rec.ID()] = a
+	a.timer = time.AfterFunc(limit, func() { _, _ = s.StopRecording(id, "limit") })
+	s.recs[id] = a
 	s.recMu.Unlock()
 
-	baseline, interval, stop, err := watch(rec.Context(ctx), rec)
+	var baseline []Attr
+	var interval time.Duration
+	var stop func()
+	err := rec.guard(func() (err error) {
+		baseline, interval, stop, err = watch(rec.Context(ctx), rec)
+		return err
+	})
 	if err != nil {
 		s.recMu.Lock()
-		delete(s.recs, rec.ID())
+		delete(s.recs, id)
 		s.recMu.Unlock()
+		a.timer.Stop()
 		cancel()
 		rec.StopRecording("failed")
 		rec.Finish(err)
@@ -94,18 +106,13 @@ func (s *Store) StartRecording(ctx context.Context, b Begin, limit time.Duration
 		rep.Recording.Baseline = baseline
 		rep.Recording.IntervalMS = interval.Milliseconds()
 	})
-	id := rec.ID()
 	s.recMu.Lock()
 	if _, running := s.recs[id]; !running {
 		// Stopped while the watch started: end the feed here.
 		s.recMu.Unlock()
-		if stop != nil {
-			stop()
-		}
-		return id, nil
+		return id, rec.guardStop(stop)
 	}
 	a.stop = stop
-	a.timer = time.AfterFunc(limit, func() { _, _ = s.StopRecording(id, "limit") })
 	s.recMu.Unlock()
 	return id, nil
 }
@@ -133,15 +140,38 @@ func (s *Store) StopRecording(id, reason string) (*Report, error) {
 	if !ok {
 		return nil, ErrNoRecording
 	}
-	if a.timer != nil {
-		a.timer.Stop()
-	}
-	if a.stop != nil {
-		a.stop()
-	}
-	a.cancel()
+	a.timer.Stop()
+	err := a.rec.guardStop(a.stop)
 	a.rec.StopRecording(reason)
-	return a.rec.Finish(nil), nil
+	rep := a.rec.Finish(err)
+	a.cancel() // last: a watch that still starts returns now, and its error is not the report's
+	return rep, nil
+}
+
+// maxStackBytes bounds the stack a report shows of a panic: the callers next
+// to it.
+const maxStackBytes = 8 << 10
+
+// guard calls fn, a bridge's, and turns a panic in it into an error, with the
+// stack in the report: a bug in reading one device then costs that report and
+// not the process.
+func (r *Recorder) guard(fn func() error) (err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			stack := debug.Stack()
+			r.Section(Section{Source: "bridge", Title: "Stack", Text: string(stack[:min(len(stack), maxStackBytes)])})
+			err = fmt.Errorf("panic: %v", p)
+		}
+	}()
+	return fn()
+}
+
+// guardStop ends a feed; stop may be nil.
+func (r *Recorder) guardStop(stop func()) error {
+	if stop == nil {
+		return nil
+	}
+	return r.guard(func() error { stop(); return nil })
 }
 
 // StopAll ends every running recording, as at shutdown.

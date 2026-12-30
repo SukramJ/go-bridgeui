@@ -45,12 +45,14 @@
 //
 // Secrets are kept out of a report, in every rendering. The [Redactor] works
 // at the source: a log or step attribute whose key names a secret is
-// replaced, every secret value it knows is scrubbed from every text, and
-// "password=…" or "Bearer …" in a text is cut. [Report.Public]
+// replaced, every secret value it knows is scrubbed from every text and name,
+// also in the forms JSON, a URL, HTML, quotes and base64 give it, and
+// "password=…" or "Bearer …" in a text is cut. A secret it learns later is
+// left out of older reports when [Store.Get] reads them. [Report.Public]
 // additionally replaces every identifier that points at a home or a
 // person by a hash stable within the report, so references stay readable:
 // the identifiers the recorder named ([Recorder.Identify]), attribute values
-// whose key names one (a host, a serial, an SSID), and in free text IP and
+// whose key names one (a host, a serial, an SSID, a coordinate), and in free text IP and
 // MAC addresses, URLs, e-mail addresses, the user of a home directory and
 // the host in a lookup, dial or certificate error. The model, firmware and
 // the device's feature schema stay, and so does any other name in a free
@@ -62,7 +64,8 @@
 // operation is kept compact, without log and messages. A long log text is
 // cut as it is captured ([Capture]), and a report is capped
 // at [DefaultMaxBytes]; [Report.Issue] is capped at [IssueMaxChars], below
-// GitHub's limit for an issue body.
+// GitHub's limit for an issue body. In Markdown the text of a device, a cloud
+// or a user is shown as code, so that it is neither link, mention nor HTML.
 //
 // The package depends on the standard library only, like the rest of
 // this module, and not on the dashboard server, so it can move to a module

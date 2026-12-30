@@ -31,6 +31,28 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   or certificate error (and a host name with a dot then in the whole report),
   e-mail addresses, the user in a home directory, MAC addresses with dots or
   underscores, and addresses next to a colon or an underscore.
+- The public variant of a report also hashes numbers whose key names an
+  identifier: a serial, an account or a plant of digits only (from five digits
+  on in a device's values), and coordinates and postal codes. In the names in a
+  report (model, steps, attribute keys, a device's schema) it hashes addresses,
+  URLs, long keys and identified values with at least six digits; the name of a
+  device stays there, because it may be a word of the schema.
+- A secret given to `Redactor.AddSecret` is also found as JSON, `%q`, a URL,
+  HTML and base64 write it, in every name and key of a report, and in `[]byte`
+  log values, which a report now shows as text. A password that is an ordinary
+  word therefore also disappears from step names and keys. `password=…` and the
+  like are cut after a prefix as well (`mqtt_password=…`, `accessToken: …`).
+- A secret registered late is left out of what `Store.Get`, `Store.List` and
+  `Capture.Records` return. The files of older reports keep it.
+- The Markdown of a report and the prepared issue show every text of a device, a
+  cloud or a user as code and without control characters; the title and the model
+  in the issue link are those of the public variant.
+- `POST /api/reports` cuts one device report at a time and answers 409 while
+  another one runs.
+- The time limit of a recording counts from the request, also while the bridge's
+  `Watch` starts.
+- The subject, the model and the identifiers of a report are cut at 4 KiB, like
+  other texts.
 - The documentation says which names a bridge has to give to
   `Recorder.Identify` because no pattern can find them: its broker, logins,
   networks (SSID) and device names.
@@ -60,6 +82,16 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- A panic in `Onboarding.DeviceProfile` or `Watch`, or in the function that
+  stops a watch, ends that report as failed, with the stack in it, instead of the
+  process, and leaves no recording running.
+- Reports that finish at the same time no longer write to shared log records, and
+  `Recorder.Finish` no longer changes a profile or attributes the bridge handed
+  over.
+- The public variant and `Redactor.AddSecret` take any number of values that
+  begin alike.
+- `diagreport.Open` removes the temporary files an interrupted write left, and
+  keeps at most `Options.Keep` files per kind that it cannot read.
 - A device, network or battery called like a built-in property of a JavaScript
   object (`constructor`, `toString`) stopped the page from updating.
 - The public variant of a report turned `::` in ordinary text such as

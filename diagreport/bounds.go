@@ -79,26 +79,20 @@ func (r *Redactor) cutPoint(s string, limit int) (end int, secret bool) {
 			}
 		}
 	}
-	if r == nil {
-		return end, false
-	}
-	r.mu.RLock()
-	re, longest := r.re, r.longest
-	r.mu.RUnlock()
-	if re == nil {
+	find := r.finder()
+	if find == nil {
 		return end, false
 	}
 	// A secret that starts before end is whole in this window, so the matches
 	// before end are those of the whole text.
-	for _, m := range re.FindAllStringIndex(s[:min(len(s), end+longest)], -1) {
-		if m[0] >= end {
-			break
+	limit = end
+	find.each(s[:min(len(s), end+find.longest)], func(lo, hi int, _ string) bool {
+		if lo < limit && hi > limit {
+			end, secret = lo, true
 		}
-		if m[1] > end {
-			return m[0], true
-		}
-	}
-	return end, false
+		return hi < limit
+	})
+	return end, secret
 }
 
 // runeStart is the largest index up to i that does not split a rune of s.
@@ -147,9 +141,14 @@ func (r *Redactor) boundedAttrs(as []Attr) []Attr {
 	return out
 }
 
-// boundSteps cuts what rep's steps and its error quote, a refused payload
-// for example, as the log is cut.
-func (r *Redactor) boundSteps(rep *Report) {
+// boundTexts cuts what rep's steps and its error quote, a refused payload
+// for example, and the subject, which a request may have named, as the log is
+// cut.
+func (r *Redactor) boundTexts(rep *Report) {
+	rep.Subject, rep.Model = r.bounded(rep.Subject, maxTextBytes), r.bounded(rep.Model, maxTextBytes)
+	for i := range rep.Identifiers {
+		rep.Identifiers[i].Value = r.bounded(rep.Identifiers[i].Value, maxTextBytes)
+	}
 	rep.Error = r.bounded(rep.Error, maxTextBytes)
 	for i := range rep.Steps {
 		s := &rep.Steps[i]

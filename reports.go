@@ -7,8 +7,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
+	"runtime/debug"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -148,16 +150,34 @@ func (s *Server) decode(w http.ResponseWriter, r *http.Request, v any) bool {
 // DeviceReport cuts and keeps a `device` report: device's profile as ob
 // reads it, triggered by trigger ("request" from the dashboard, "mqtt" from
 // `maintenance/set/report`). The report is kept whatever the outcome; err is
-// ob's, so [ErrUnknownDevice] tells a device the bridge does not know.
+// ob's, so [ErrUnknownDevice] tells a device the bridge does not know. A panic
+// in ob is an error as well, with the stack in the report.
 func DeviceReport(ctx context.Context, store *diagreport.Store, ob Onboarding, device, trigger string) (*diagreport.Report, error) {
 	rec := store.Begin(diagreport.KindDevice, diagreport.Begin{Subject: device, Trigger: trigger, KeepLog: true})
 	rec.Identify("device", device)
-	model, profile, err := ob.DeviceProfile(rec.Context(ctx), device)
+	model, profile, err := deviceProfile(rec.Context(ctx), ob, device, rec)
 	rec.SetModel(model)
 	if err == nil {
 		rec.SetDevice(profile)
 	}
 	return rec.Finish(err), err
+}
+
+// maxStackBytes bounds the stack a report shows of a panic: the callers next
+// to it.
+const maxStackBytes = 8 << 10
+
+// deviceProfile is ob.DeviceProfile with a panic turned into an error: a bug in
+// reading one device then costs its report and not the process.
+func deviceProfile(ctx context.Context, ob Onboarding, device string, rec *diagreport.Recorder) (model string, profile diagreport.DeviceProfile, err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			stack := debug.Stack()
+			rec.Section(diagreport.Section{Source: "bridge", Title: "Stack", Text: string(stack[:min(len(stack), maxStackBytes)])})
+			err = fmt.Errorf("panic: %v", p)
+		}
+	}()
+	return ob.DeviceProfile(ctx, device)
 }
 
 // DeviceReports cuts device reports on a request from outside the
@@ -207,7 +227,8 @@ func (d *DeviceReports) Request(ctx context.Context, device string) bool {
 // Wait waits for the report under way, if any.
 func (d *DeviceReports) Wait() { d.wg.Wait() }
 
-// handleReportCreate cuts a report on request: a device profile.
+// handleReportCreate cuts a report on request: a device profile, one at a
+// time.
 func (s *Server) handleReportCreate(w http.ResponseWriter, r *http.Request) {
 	var req reportRequest
 	if !s.decode(w, r, &req) {
@@ -221,6 +242,11 @@ func (s *Server) handleReportCreate(w http.ResponseWriter, r *http.Request) {
 		s.writeError(w, http.StatusNotFound, "the bridge offers no device profiles")
 		return
 	}
+	if !s.reportBusy.CompareAndSwap(false, true) {
+		s.writeError(w, http.StatusConflict, "a device report is being created already, try again in a moment")
+		return
+	}
+	defer s.reportBusy.Store(false)
 	rep, err := DeviceReport(r.Context(), s.cfg.Reports, s.cfg.Onboarding, req.Device, "request")
 	if errors.Is(err, ErrUnknownDevice) {
 		s.writeError(w, http.StatusNotFound, err.Error())

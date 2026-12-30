@@ -108,7 +108,15 @@ func Open(opts Options) (*Store, error) {
 	if err != nil {
 		return nil, fmt.Errorf("diagreport: %w", err)
 	}
+	unreadable := map[string][]string{} // by kind
 	for _, e := range entries {
+		if tempName.MatchString(e.Name()) {
+			// Left by a write that a crash or a power cut ended.
+			if err := os.Remove(filepath.Join(opts.Dir, e.Name())); err != nil {
+				s.log.Warn("diagreport.tidy_failed", "file", e.Name(), "err", err)
+			}
+			continue
+		}
 		id, ok := strings.CutSuffix(e.Name(), ".json")
 		if !ok || !validID.MatchString(id) {
 			continue
@@ -116,6 +124,8 @@ func Open(opts Options) (*Store, error) {
 		r, err := s.read(id)
 		if err != nil {
 			s.log.Warn("diagreport.unreadable", "file", e.Name(), "err", err)
+			kind, _, _ := strings.Cut(id, "-")
+			unreadable[kind] = append(unreadable[kind], e.Name())
 			continue
 		}
 		s.heads = append(s.heads, r.Summary())
@@ -123,8 +133,35 @@ func Open(opts Options) (*Store, error) {
 	s.mu.Lock()
 	s.sortAndPrune()
 	s.mu.Unlock()
+	for _, names := range unreadable {
+		s.pruneUnreadable(names)
+	}
 	return s, nil
 }
+
+// pruneUnreadable keeps the newest of the files names, one kind's that Open
+// could not read, within the bound of the reports. They may be of a later
+// version, which the user goes back to.
+func (s *Store) pruneUnreadable(names []string) {
+	written := make(map[string]time.Time, len(names))
+	for _, n := range names {
+		if fi, err := os.Stat(filepath.Join(s.opts.Dir, n)); err == nil {
+			written[n] = fi.ModTime()
+		}
+	}
+	slices.SortFunc(names, func(a, b string) int { return written[b].Compare(written[a]) })
+	for _, n := range names[min(len(names), s.keepN):] {
+		if err := os.Remove(filepath.Join(s.opts.Dir, n)); err != nil {
+			s.log.Warn("diagreport.tidy_failed", "file", n, "err", err)
+		}
+	}
+}
+
+// tempPrefix starts the name of a report's file while it is written, and
+// tempName is such a name as os.CreateTemp makes it.
+const tempPrefix = ".report-"
+
+var tempName = regexp.MustCompile(`^` + regexp.QuoteMeta(tempPrefix) + `\d+$`)
 
 // validID is a report id as [newID] makes it.
 var validID = regexp.MustCompile(`^[a-z]{1,16}-[0-9a-f]{16}$`)
@@ -138,18 +175,22 @@ func (s *Store) Catalog() Catalog { return s.catalog }
 // List returns the kept reports' heads of kind, newest first; an empty
 // kind lists every kind.
 func (s *Store) List(kind Kind) []Summary {
+	red := s.redactor()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	out := make([]Summary, 0, len(s.heads))
 	for i := range s.heads {
 		if kind == "" || s.heads[i].Kind == kind {
-			out = append(out, s.heads[i])
+			h := s.heads[i]
+			h.Subject, h.Model, h.Trigger = red.known(h.Subject), red.known(h.Model), red.known(h.Trigger)
+			out = append(out, h)
 		}
 	}
 	return out
 }
 
-// Get returns the kept report id, full variant.
+// Get returns the kept report id, full variant, without the secrets the
+// redactor learned after the report was kept.
 func (s *Store) Get(id string) (*Report, error) {
 	if !validID.MatchString(id) {
 		return nil, ErrNotFound
@@ -162,9 +203,16 @@ func (s *Store) Get(id string) (*Report, error) {
 		return nil, ErrNotFound
 	}
 	if inMemory {
-		return r.clone(), nil
+		r = r.clone()
+	} else {
+		var err error
+		if r, err = s.read(id); err != nil {
+			return nil, err
+		}
 	}
-	return s.read(id)
+	s.redactor().report(r)
+	r.names(s.redactor().known)
+	return r, nil
 }
 
 func (s *Store) read(id string) (*Report, error) {
@@ -218,7 +266,7 @@ func (s *Store) write(r *Report) error {
 	if err != nil {
 		return err
 	}
-	f, err := os.CreateTemp(s.opts.Dir, ".report-*")
+	f, err := os.CreateTemp(s.opts.Dir, tempPrefix+"*")
 	if err != nil {
 		return err
 	}

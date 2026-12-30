@@ -132,7 +132,7 @@ section labels through `Options.Translations`.
 | `GET /api/reports` | report heads, running recordings, issue repository (with `Options.Reports`) |
 | `GET /api/reports/{id}` | `{report, issue, issue_url, issue_inline}` |
 | `GET /api/reports/{id}/{file}` | download: `full.json`, `public.json`, `public.md` |
-| `POST /api/reports` | `{"kind": "device", "device"}`: cut a device profile (with `Options.Onboarding`), same-origin JSON |
+| `POST /api/reports` | `{"kind": "device", "device"}`: cut a device profile (with `Options.Onboarding`), same-origin JSON; 409 while another one is cut |
 | `POST /api/recordings` | `{"device"}`: start a learn recording; `/{id}/mark` `{"text", "note"}`, `/{id}/stop` |
 
 ## Diagnostic reports

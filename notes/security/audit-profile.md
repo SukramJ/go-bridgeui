@@ -37,7 +37,7 @@ go-bridgeui is a library that puts an HTTP server and a web page into each
 | Read routes `/api/*`, `/i18n/*`, page assets | standalone: page off, bound to loopback; Home Assistant add-on: page on, reached through Ingress | Basic authentication when a user or password is set | `routes`, `withAuth` in `server.go`, `api.go` |
 | `POST /api/write` | with the page | the same, JSON and same-origin check, 4 KiB body, read deadline | `sameOriginJSON` in `server.go`, `handleWrite` in `api.go` |
 | Event stream `/api/events` | with the page | the same, write deadline per frame, bounded number of streams | `handleEvents` in `api.go` |
-| Report and recording routes | with `Options.Reports` | the same as read and write routes | `reports.go`, `diagreport/store.go` |
+| Report and recording routes | with `Options.Reports` | the same as read and write routes; one device report at a time | `reports.go`, `diagreport/store.go` |
 | Report request over MQTT | with a bridge that wires it | one at a time | `DeviceReports` in `reports.go` |
 | Routes of the bridge | with `Options.Routes` | authentication; `SameOrigin` is the bridge's to apply | `Options` in `server.go` |
 | Data rendered in the page | on | the page's own escaping, content security policy | `static/app.js`, `withSecurityHeaders` |

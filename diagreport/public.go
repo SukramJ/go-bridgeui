@@ -9,9 +9,9 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"maps"
 	"net/netip"
 	"net/url"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -28,8 +28,12 @@ import (
 // the host name in a lookup, dial or certificate error. Any other name in a
 // free text (a host elsewhere, a network's SSID, a login, a room) looks like
 // an ordinary word and stays, unless the bridge named it with
-// [Recorder.Identify]. The model, the firmware, the device's feature schema, the codes and
-// the bridge's build stay. The salt and the identifier list are omitted.
+// [Recorder.Identify]. The model, the firmware, the device's feature schema,
+// the codes and the bridge's build stay. In them, and in every other name of
+// something (a step, an attribute key), only an identifier with at least six
+// digits, a serial for example, an address, a URL and a long key are replaced:
+// a device called "Hood" does not make "Cooking.Hood.Level" unreadable. The salt
+// and the identifier list are omitted.
 // Public of a public report returns an equal copy.
 func (r *Report) Public() *Report {
 	c := r.clone()
@@ -65,7 +69,7 @@ func newPublicizer(salt []byte) *publicizer {
 
 // token is value's hash in class, remembered for free text.
 func (p *publicizer) token(class, value string) string {
-	if value == "" || p.tok[value] {
+	if value == "" || value == Redacted || p.tok[value] {
 		return value
 	}
 	if t, ok := p.known[value]; ok {
@@ -77,6 +81,9 @@ func (p *publicizer) token(class, value string) string {
 	m := hmac.New(sha256.New, p.salt)
 	m.Write([]byte(value))
 	t := class + "-" + hex.EncodeToString(m.Sum(nil)[:4])
+	if class == placeClass && digits(value) < identifyingDigits {
+		return t // "48.1" is a temperature elsewhere
+	}
 	p.known[value] = t
 	p.tok[t] = true
 	return t
@@ -144,7 +151,37 @@ var identifierClasses = map[string]string{
 	"name": "name", "device_name": "name", "client": "name", "client_name": "name", "user": "name",
 	"username": "name", "email": "name", "account": "name", "owner": "name", "label": "name",
 	"ssid": "net", "network": "net", "wifi": "net",
+	"ipaddress": "ip", "macaddress": "mac", "siteid": "site",
+	"plant_id": "site", "plantid": "site", "home_id": "site", "homeid": "site",
+	"account_id": "name", "accountid": "name", "account_number": "name", "customer_id": "name", "customer_number": "name",
+	"user_id": "name", "userid": "name",
+	"latitude": placeClass, "longitude": placeClass, "lat": placeClass, "lon": placeClass, "lng": placeClass,
+	"coordinates": placeClass, "location": placeClass, "postal_code": placeClass, "postalcode": placeClass, "zip_code": placeClass, "zipcode": placeClass,
 	"url": "url", "uri": "url", "endpoint": "url", "file": "file", "filename": "file", "dir": "file",
+}
+
+// placeClass is the class of where a home is.
+const placeClass = "place"
+
+// identifyingDigits is how many digits a number needs at least to be taken
+// for an identifier. It is chosen, not measured: a smaller one is a stage, a
+// unit or an index far more often.
+const identifyingDigits = 5
+
+// nameDigits is how many digits a known identifier needs to be looked for in
+// names and keys as well ([Report.names]), where the name of a device may be
+// the word of a schema or its model. Chosen like identifyingDigits.
+const nameDigits = 6
+
+// digits counts the digits in s.
+func digits(s string) int {
+	n := 0
+	for i := range len(s) {
+		if '0' <= s[i] && s[i] <= '9' {
+			n++
+		}
+	}
+	return n
 }
 
 // report replaces r's identifiers in place: the structured fields first,
@@ -192,6 +229,7 @@ func (p *publicizer) report(r *Report) {
 
 	p.texts(r, p.learnHosts)
 	p.texts(r, p.scrubber())
+	r.names(p.nameScrubber())
 }
 
 // texts replaces every free text of r by s's result.
@@ -223,7 +261,7 @@ func (p *publicizer) texts(r *Report, s func(string) string) {
 		scrubAttrs(r.Findings[i].Attrs)
 	}
 	for i := range r.Sections {
-		r.Sections[i].Text = s(r.Sections[i].Text)
+		r.Sections[i].Title, r.Sections[i].Text = s(r.Sections[i].Title), s(r.Sections[i].Text)
 		scrubAttrs(r.Sections[i].Attrs)
 	}
 	if d := r.Device; d != nil {
@@ -273,17 +311,21 @@ func (p *publicizer) attrs(as []Attr) {
 // value is a device value's public form. A device's values are what an
 // onboarding report is for, so a value stays unless its key names an
 // identifier (a name, a serial, a network: the last segment of the key,
-// "Cooking.Hood.Setting.Name" → "name") and it is not plain or one of the
+// "Cooking.Hood.Setting.Name" → "name") and it is not a boolean, a number of
+// fewer than five digits (unless it is a coordinate) or one of the
 // enumeration's values. The free-text scrubber runs over it afterwards,
 // so a known identifier, an address or a URL in it is hashed anyway.
 func (p *publicizer) value(key, v string, enum []string) string {
-	if plainValue(v) || slices.Contains(enum, v) || v == Redacted {
+	class, isID := identifierClasses[strings.ToLower(lastKey(key))]
+	if !isID || slices.Contains(enum, v) {
 		return v
 	}
-	if class, isID := identifierClasses[strings.ToLower(lastKey(key))]; isID {
-		return p.token(class, v)
+	if plainValue(v) {
+		if n := digits(v); n == 0 || n < identifyingDigits && class != placeClass {
+			return v
+		}
 	}
-	return v
+	return p.token(class, v)
 }
 
 // plainValue reports a value that is a number, a boolean or a duration.
@@ -306,43 +348,51 @@ func plainValue(v string) bool {
 // the host names of lookup, dial and certificate errors, the user of a home
 // directory, any MAC and any IP address.
 func (p *publicizer) scrubber() func(string) string {
-	type pair struct{ from, to string }
-	pairs := make([]pair, 0, len(p.known))
-	for from, to := range p.known {
-		if len(from) >= 3 {
-			pairs = append(pairs, pair{from, to})
-		}
-	}
-	slices.SortFunc(pairs, func(a, b pair) int {
-		return cmp.Or(cmp.Compare(len(b.from), len(a.from)), strings.Compare(a.from, b.from))
-	})
-	to := make(map[string]string, len(pairs))
-	alts := make([]string, 0, len(pairs))
-	for _, pr := range pairs {
-		k := strings.ToLower(pr.from)
-		if _, dup := to[k]; dup {
-			continue
-		}
-		to[k] = pr.to
-		alts = append(alts, regexp.QuoteMeta(pr.from))
-	}
-	var known *regexp.Regexp
-	if len(alts) > 0 {
-		known = regexp.MustCompile("(?i)" + strings.Join(alts, "|"))
-	}
+	known := p.knownValues(func(v string) bool { return len(v) >= 3 })
 	return func(v string) string {
 		if v == "" {
 			return v
 		}
-		if known != nil {
-			v = known.ReplaceAllStringFunc(v, func(m string) string { return to[strings.ToLower(m)] })
-		}
+		v = known(v)
 		v = urlPattern.ReplaceAllStringFunc(v, p.uri)
 		v = eachWord(opaquePattern, v, func(m string) string { return p.token("opaque", strings.ToLower(m)) })
 		v = p.homes(p.hosts(p.emails(v)))
 		v = eachWord(ipv4Pattern, p.macs(v), p.textIP)
 		return p.ipv6s(v)
 	}
+}
+
+// nameScrubber is what scrubber is for a text that names something.
+func (p *publicizer) nameScrubber() func(string) string {
+	known := p.knownValues(func(v string) bool {
+		// A value of an unlisted key ("v") may be the model itself.
+		return digits(v) >= nameDigits && !strings.HasPrefix(p.known[v], "v-")
+	})
+	return func(v string) string {
+		if v == "" {
+			return v
+		}
+		v = urlPattern.ReplaceAllStringFunc(known(v), p.uri)
+		v = eachWord(opaquePattern, v, func(m string) string { return p.token("opaque", strings.ToLower(m)) })
+		v = eachWord(ipv4Pattern, p.macs(p.emails(v)), p.textIP)
+		return p.ipv6s(v)
+	}
+}
+
+// knownValues replaces the known identifiers that use admits by their hashes,
+// in any letter case.
+func (p *publicizer) knownValues(use func(string) bool) func(string) string {
+	to := make(map[string]string, len(p.known))
+	vals := make([]string, 0, len(p.known))
+	for _, from := range slices.Sorted(maps.Keys(p.known)) {
+		k := lowerSameLength(from)
+		if _, dup := to[k]; !dup && use(from) {
+			to[k] = p.known[from]
+			vals = append(vals, from)
+		}
+	}
+	find := newFinder(vals, true)
+	return func(v string) string { return find.replace(v, func(m string) string { return to[m] }) }
 }
 
 // uri hashes a URL's host and path, keeping its scheme.

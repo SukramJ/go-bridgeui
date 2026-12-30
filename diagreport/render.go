@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 )
 
 // IssueMaxChars caps [Report.Issue], in bytes: below GitHub's limit for an
@@ -61,7 +62,7 @@ func (r *Report) IssueForm() string {
 func (r *Report) Title() string {
 	t := string(r.Kind) + ": " + string(r.Diagnosis.Code)
 	if r.Model != "" {
-		t += " (" + r.Model + ")"
+		t += " (" + inline(r.Model) + ")"
 	}
 	return "[diag] " + t
 }
@@ -76,7 +77,8 @@ func (r *Report) Issue() string {
 	pub := r.Public()
 	md := pub.markdown()
 	if len(md) > IssueMaxChars-200 {
-		md = strings.ToValidUTF8(md[:IssueMaxChars-400], "") + "\n\n*(Shortened: the report exceeds the issue size. Attach the public report file.)*\n"
+		// Whole lines: a cut inside a code span would open it.
+		md = md[:strings.LastIndexByte(md[:IssueMaxChars-400], '\n')] + "\n\n*(Shortened: the report exceeds the issue size. Attach the public report file.)*\n"
 		return md
 	}
 	const open, closing = "\n<details><summary>Diagnostic report (public, JSON)</summary>\n\n```json\n", "\n```\n</details>\n"
@@ -97,11 +99,12 @@ func (r *Report) Issue() string {
 // the text is in the URL; when not, the user pastes [Report.Issue] into
 // the form's field.
 func (r *Report) IssueURL(to Bridge) (u string, inline bool) {
+	pub := r.Public() // the title and the model go into the issue as well
 	base := "https://github.com/" + to.Repository + "/issues/new"
 	form := r.IssueForm()
 	q := url.Values{}
 	q.Set("template", form)
-	q.Set("title", r.Title())
+	q.Set("title", pub.Title())
 	if v := r.Bridge.Version; v != "" {
 		if r.Bridge.Commit != "" {
 			v += " (" + r.Bridge.Commit + ")"
@@ -118,12 +121,12 @@ func (r *Report) IssueURL(to Bridge) (u string, inline bool) {
 			q.Set(IssueFieldInstallation, o)
 		}
 	case IssueFormDevice:
-		if r.Model != "" {
-			q.Set(IssueFieldModel, r.Model)
+		if pub.Model != "" {
+			q.Set(IssueFieldModel, pub.Model)
 		}
 	}
 	short := base + "?" + q.Encode()
-	q.Set(IssueField, r.Issue())
+	q.Set(IssueField, pub.Issue())
 	if full := base + "?" + q.Encode(); len(full) <= IssueURLMaxChars {
 		return full, true
 	}
@@ -173,11 +176,11 @@ func (r *Report) markdown() string {
 	if len(d.Evidence) > 0 {
 		w("\nEvidence:\n")
 		for _, e := range d.Evidence {
-			w("- %s\n", inline(e))
+			w("- %s\n", code(e))
 		}
 	}
 	if r.Error != "" {
-		w("\nError: `%s`\n", inline(r.Error))
+		w("\nError: %s\n", code(r.Error))
 	}
 
 	if len(r.Steps) > 0 {
@@ -204,12 +207,12 @@ func (r *Report) markdown() string {
 		r.recordingMarkdown(w)
 	}
 	for _, s := range r.Sections {
-		w("\n### %s\n\n", inline(s.Title))
+		w("\n### %s\n\n", code(s.Title))
 		for _, a := range s.Attrs {
-			w("- %s: `%s`\n", inline(a.Key), inline(a.Value))
+			w("- %s: %s\n", code(a.Key), code(a.Value))
 		}
 		if s.Text != "" {
-			w("\n```\n%s\n```\n", strings.ReplaceAll(s.Text, "```", "'''"))
+			w("\n```\n%s\n```\n", strings.ReplaceAll(printable(s.Text, true), "```", "'''"))
 		}
 	}
 	if len(r.Truncated) > 0 {
@@ -229,7 +232,7 @@ func (r *Report) deviceMarkdown(w func(string, ...any)) {
 	d := r.Device
 	w("\n### Device\n\n")
 	for _, a := range d.Identity {
-		w("- %s: `%s`\n", inline(a.Key), inline(a.Value))
+		w("- %s: %s\n", code(a.Key), code(a.Value))
 	}
 	w("- curated support for the model: %t\n", d.Known)
 	w("\nCoverage:")
@@ -260,24 +263,24 @@ func (r *Report) recordingMarkdown(w func(string, ...any)) {
 	}
 	w("\n### Recording\n\n")
 	w("Limit %s, interval %s, stopped: %s. %d changes, %d events, %d marks.\n",
-		time.Duration(rc.LimitMS)*time.Millisecond, intervalText(rc.IntervalMS), cmpOr(rc.Stopped, "—"), len(rc.Changes), len(rc.Events), len(rc.Marks))
+		time.Duration(rc.LimitMS)*time.Millisecond, intervalText(rc.IntervalMS), cmpOr(code(rc.Stopped), "—"), len(rc.Changes), len(rc.Events), len(rc.Marks))
 	type line struct {
 		t    time.Time
 		text string
 	}
 	var lines []line //nolint:prealloc // sized by three lists; CodeQL flags the sum
 	for _, m := range rc.Marks {
-		t := "**▶ " + inline(m.Text) + "**"
+		t := "**▶** " + code(m.Text)
 		if m.Note != "" {
-			t += " — " + inline(m.Note)
+			t += " — " + code(m.Note)
 		}
 		lines = append(lines, line{m.At, t})
 	}
 	for _, c := range rc.Changes {
-		lines = append(lines, line{c.At, "`" + inline(c.Key) + "`: `" + inline(c.From) + "` → `" + inline(c.To) + "`"})
+		lines = append(lines, line{c.At, code(c.Key) + ": " + cmpOr(code(c.From), "—") + " → " + cmpOr(code(c.To), "—")})
 	}
 	for _, e := range rc.Events {
-		lines = append(lines, line{e.At, "event `" + inline(e.Key) + "` " + inline(e.Detail)})
+		lines = append(lines, line{e.At, "event " + code(e.Key) + " " + code(e.Detail)})
 	}
 	sortLines := func(a, b line) int { return a.t.Compare(b.t) }
 	slices.SortStableFunc(lines, sortLines)
@@ -294,17 +297,42 @@ func intervalText(ms int64) string {
 	return (time.Duration(ms) * time.Millisecond).String()
 }
 
-// cell makes s safe in a Markdown table cell.
+// cell is s as code in a Markdown table cell. A backslash before a pipe would
+// make the pipe end the cell, so a space goes between them.
 func cell(s string) string {
-	s = inline(s)
+	s = strings.ReplaceAll(code(s), `\|`, `\ |`)
 	return strings.ReplaceAll(s, "|", `\|`)
 }
 
-// inline makes s one line without backticks.
+// code is s as a Markdown code span, empty for an empty s: the text of a
+// device or a cloud then notifies nobody, links nowhere and is no HTML.
+func code(s string) string {
+	if s = inline(s); s == "" {
+		return ""
+	}
+	return "`" + s + "`"
+}
+
+// inline makes s one line without backticks and control characters.
 func inline(s string) string {
-	s = strings.ReplaceAll(s, "\r", " ")
-	s = strings.ReplaceAll(s, "\n", " ")
-	return strings.ReplaceAll(s, "`", "'")
+	return strings.TrimSpace(strings.ReplaceAll(printable(s, false), "`", "'"))
+}
+
+// printable is s with a space for every control character, except line feeds
+// and tabs when lines is set, and without the characters that change the
+// direction of the text around them.
+func printable(s string, lines bool) string {
+	return strings.Map(func(r rune) rune {
+		switch {
+		case lines && (r == '\n' || r == '\t'):
+			return r
+		case unicode.IsControl(r), r == '\u2028', r == '\u2029':
+			return ' '
+		case unicode.Is(unicode.Bidi_Control, r):
+			return -1
+		}
+		return r
+	}, s)
 }
 
 func cmpOr(a, b string) string {
