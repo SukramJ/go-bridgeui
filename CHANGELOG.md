@@ -10,6 +10,8 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `Options.AllowedHosts`: the names the page is opened by.
 - `Options.TrustedProxies`: the addresses of proxies that may name any host,
   such as Home Assistant's Ingress.
+- `Options.AllowedPeers`: the addresses that may connect, so that an add-on
+  can serve Home Assistant's Ingress only. Without it every address may.
 
 ### Changed
 

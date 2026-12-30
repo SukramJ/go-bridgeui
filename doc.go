@@ -9,12 +9,14 @@
 // with their values, the writable items, health and configuration tiles,
 // one write path — describes its page with a [Layout], and adds its own
 // labels as translations. The server does the rest: a small REST API, a
-// Server-Sent-Events stream, HTTP Basic auth, a check of the host
-// name when there are no credentials ([Options.AllowedHosts],
-// [Options.TrustedProxies]), a same-origin guard on every mutating route,
-// hardening headers, deadlines for bodies and answers, and revalidated assets. The app is hand-written vanilla HTML/CSS/JS, embedded into the
-// binary — no build step, no third-party dependency — and works behind
-// Home Assistant Ingress because every URL it uses is relative.
+// Server-Sent-Events stream, HTTP Basic auth, a check of the host name when
+// there are no credentials ([Options.AllowedHosts], [Options.TrustedProxies]),
+// an optional list of the addresses that may connect ([Options.AllowedPeers]),
+// a same-origin guard on every mutating route, hardening headers, deadlines
+// for bodies and answers, and revalidated assets. The app is hand-written
+// vanilla HTML/CSS/JS, embedded into the binary — no build step, no
+// third-party dependency — and works behind Home Assistant Ingress because
+// every URL it uses is relative.
 //
 // Routes:
 //

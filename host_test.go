@@ -161,3 +161,45 @@ func TestMountedServerTakesOverTheHostCheck(t *testing.T) {
 		t.Errorf("no option: status = %d, want 403", got)
 	}
 }
+
+// With AllowedPeers set, only the listed addresses are served, on every
+// route and before the credentials.
+func TestAllowedPeers(t *testing.T) {
+	peers := []netip.Prefix{netip.MustParsePrefix("172.30.32.2/32"), netip.MustParsePrefix("127.0.0.0/8"), netip.MustParsePrefix("fd00::/8")}
+	login := func(r *http.Request) {
+		r.SetBasicAuth("admin", "s3cret")
+		r.Header.Set("X-Forwarded-For", "172.30.32.2")
+	}
+	for name, o := range map[string]Options{
+		"open":        {AllowedPeers: peers},
+		"credentials": {AllowedPeers: peers, User: "admin", Password: "s3cret"},
+		"proxy":       {AllowedPeers: peers, TrustedProxies: []netip.Prefix{netip.MustParsePrefix("192.0.2.0/24")}},
+	} {
+		fb := &fakeBackend{}
+		h := New(o, fb).Handler()
+		for from, want := range map[string]int{
+			testProxy:                    http.StatusOK,
+			"[::ffff:172.30.32.2]:41000": http.StatusOK,
+			"127.0.0.1:41000":            http.StatusOK,
+			"[fd00::7]:41000":            http.StatusOK,
+			"172.30.33.5:41000":          http.StatusForbidden,
+			testPeer:                     http.StatusForbidden,
+			"[::1]:41000":                http.StatusForbidden,
+			"":                           http.StatusForbidden,
+			"[::ffff:172.30.33.5]:41000": http.StatusForbidden,
+		} {
+			fb.lastKey = ""
+			for _, path := range []string{"/", "/api/status"} {
+				if got := request(h, http.MethodGet, path, "localhost:8080", from, login).Code; got != want {
+					t.Errorf("%s: GET %s from %q: status = %d, want %d", name, path, from, got, want)
+				}
+			}
+			if got := request(h, http.MethodPost, "/api/write", "localhost:8080", from, login).Code; got != want {
+				t.Errorf("%s: POST from %q: status = %d, want %d", name, from, got, want)
+			}
+			if written := fb.lastKey != ""; written != (want == http.StatusOK) {
+				t.Errorf("%s: POST from %q: reached the backend = %v", name, from, written)
+			}
+		}
+	}
+}

@@ -54,6 +54,12 @@ type Options struct {
 	// Ingress (172.30.32.2/32). A connection from one of them may name any
 	// host. Forwarding headers are not looked at.
 	TrustedProxies []netip.Prefix
+	// AllowedPeers limits which addresses may connect: a request from
+	// another one gets a 403, with and without credentials. It includes
+	// loopback only when that is listed, which a health check in the same
+	// container needs, and a proxy in TrustedProxies is listed here too.
+	// Empty means every address.
+	AllowedPeers []netip.Prefix
 	// Realm names the Basic-auth realm, the bridge's name; empty means
 	// "bridge".
 	Realm string
@@ -105,7 +111,7 @@ func New(cfg Options, backend Backend) *Server {
 		cfg.Realm = "bridge"
 	}
 	s := &Server{cfg: cfg, backend: backend, log: log, bundles: buildBundles(cfg.Translations)}
-	s.handler = withBodyDeadline(s.withSecurityHeaders(s.withHostCheck(s.withAuth(s.withWriteDeadline(s.routes())))))
+	s.handler = withBodyDeadline(s.withSecurityHeaders(s.withPeerCheck(s.withHostCheck(s.withAuth(s.withWriteDeadline(s.routes()))))))
 	return s
 }
 
@@ -201,6 +207,20 @@ func revalidating(next http.Handler) http.Handler {
 	})
 }
 
+// withPeerCheck serves only the addresses in AllowedPeers, when it is set.
+func (s *Server) withPeerCheck(next http.Handler) http.Handler {
+	if len(s.cfg.AllowedPeers) == 0 {
+		return next
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !peerIn(s.cfg.AllowedPeers, r.RemoteAddr) {
+			writePlainError(w, http.StatusForbidden, "this page does not serve your address (AllowedPeers)")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
 // hostChecked marks a request whose Host header a server has dealt with, so
 // that a server mounted on its mux does not look at it again.
 type hostChecked struct{}
@@ -245,9 +265,6 @@ func hostName(host string) string {
 // peerIn reports whether the peer address of a connection is in one of the
 // prefixes. An IPv4 peer of an IPv6 socket counts as IPv4.
 func peerIn(prefixes []netip.Prefix, remoteAddr string) bool {
-	if len(prefixes) == 0 {
-		return false
-	}
 	peer, err := netip.ParseAddrPort(remoteAddr)
 	if err != nil {
 		return false

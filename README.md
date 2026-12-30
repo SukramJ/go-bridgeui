@@ -98,6 +98,11 @@ A trusted proxy is recognised by the address it connects from. `X-Forwarded-*`
 and `X-Ingress-Path` do not count. List a proxy there only when it signs its
 users in and passes the browser's `Host` header on.
 
+`Options.AllowedPeers` limits which addresses may connect at all, with and
+without credentials. An add-on that serves only Ingress sets it to the
+Supervisor's address, and adds `127.0.0.0/8` when a health check in the
+container asks the page.
+
 Labels on tiles and section titles are i18n keys. The built-in bundles
 (`static/i18n`) cover the page chrome. A bridge adds its own group, tile and
 section labels through `Options.Translations`.
