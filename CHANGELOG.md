@@ -69,6 +69,16 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- A panic in `Onboarding.DeviceProfile` or `Watch`, or in the function that
+  stops a watch, ends that report as failed, with the stack in it, instead of the
+  process, and leaves no recording running.
+- Reports that finish at the same time no longer write to shared log records, and
+  `Recorder.Finish` no longer changes a profile or attributes the bridge handed
+  over.
+- The public variant and `Redactor.AddSecret` take any number of values that
+  begin alike.
+- `diagreport.Open` removes the temporary files an interrupted write left, and
+  keeps at most `Options.Keep` files per kind that it cannot read.
 - The public variant of a report turned `::` in ordinary text such as
   `foo::bar` into the hash of an address.
 

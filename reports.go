@@ -227,7 +227,8 @@ func (d *DeviceReports) Request(ctx context.Context, device string) bool {
 // Wait waits for the report under way, if any.
 func (d *DeviceReports) Wait() { d.wg.Wait() }
 
-// handleReportCreate cuts a report on request: a device profile.
+// handleReportCreate cuts a report on request: a device profile, one at a
+// time.
 func (s *Server) handleReportCreate(w http.ResponseWriter, r *http.Request) {
 	var req reportRequest
 	if !s.decode(w, r, &req) {
@@ -241,6 +242,11 @@ func (s *Server) handleReportCreate(w http.ResponseWriter, r *http.Request) {
 		s.writeError(w, http.StatusNotFound, "the bridge offers no device profiles")
 		return
 	}
+	if !s.reportBusy.CompareAndSwap(false, true) {
+		s.writeError(w, http.StatusConflict, "a device report is being created already, try again in a moment")
+		return
+	}
+	defer s.reportBusy.Store(false)
 	rep, err := DeviceReport(r.Context(), s.cfg.Reports, s.cfg.Onboarding, req.Device, "request")
 	if errors.Is(err, ErrUnknownDevice) {
 		s.writeError(w, http.StatusNotFound, err.Error())

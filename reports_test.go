@@ -443,3 +443,52 @@ func TestDeviceReportSurvivesAPanic(t *testing.T) {
 		t.Errorf("report: %+v %v", r, err)
 	}
 }
+
+// TestReportCreateOneAtATime: a device report requested while another one is
+// being cut over HTTP is refused, and the next one after it is not.
+func TestReportCreateOneAtATime(t *testing.T) {
+	ob := &gatedOnboarding{entered: make(chan struct{}, 2), gate: make(chan struct{})}
+	ts, st := newReportServer(t, ob)
+	const body = `{"kind":"device","device":"hood"}`
+	first := make(chan int, 1)
+	go func() {
+		res, err := http.Post(ts.URL+"/api/reports", "application/json", strings.NewReader(body))
+		if err != nil {
+			t.Error(err)
+			first <- 0
+			return
+		}
+		_ = res.Body.Close()
+		first <- res.StatusCode
+	}()
+	<-ob.entered
+	second := make(chan int, 1)
+	go func() {
+		res, err := http.Post(ts.URL+"/api/reports", "application/json", strings.NewReader(body))
+		if err != nil {
+			t.Error(err)
+			second <- 0
+			return
+		}
+		_ = res.Body.Close()
+		second <- res.StatusCode
+	}()
+	select {
+	case code := <-second:
+		if code != http.StatusConflict {
+			t.Errorf("second request: %d", code)
+		}
+	case <-ob.entered:
+		t.Error("the second request reads the device while the first does")
+	}
+	close(ob.gate)
+	if code := <-first; code != http.StatusOK {
+		t.Errorf("first request: %d", code)
+	}
+	if code, out := postReportJSON(t, ts.URL+"/api/reports", body); code != http.StatusOK || out["id"] == "" {
+		t.Errorf("after the first: %d %v", code, out)
+	}
+	if n := len(st.List(diagreport.KindDevice)); n != 2 {
+		t.Errorf("%d reports", n)
+	}
+}
