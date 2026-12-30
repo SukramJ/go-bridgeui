@@ -7,6 +7,10 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- `diagreport.CaptureOptions.RingBytes` and `SubjectRingBytes`: what the
+  rings of recent log records hold in memory (default 2 MiB, and 512 KiB per
+  subject). An open report keeps at most 4 MiB of log, or
+  `Options.MaxBytes` when that is more.
 - `Options.AllowedHosts`: the names the page is opened by.
 - `Options.TrustedProxies`: the addresses of proxies that may name any host,
   such as Home Assistant's Ingress.
@@ -15,6 +19,20 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- Diagnostic reports keep long log texts cut: a message or an attribute value
+  beyond 4 KiB ends in `… [cut, <n> bytes in all]`, a record beyond 64 KiB
+  leaves out further attributes (`attrs_dropped` has their number), and
+  invalid UTF-8 is replaced. A report's error, its evidence and the texts of
+  its steps are cut alike. The console and any other wrapped handler still get
+  every record unchanged. A bridge that logs a whole payload for a report now
+  has its first 4 KiB there; a `Section` is not cut.
+- The public variant of a report also hashes the host name in a lookup, dial
+  or certificate error (and a host name with a dot then in the whole report),
+  e-mail addresses, the user in a home directory, MAC addresses with dots or
+  underscores, and addresses next to a colon or an underscore.
+- The documentation says which names a bridge has to give to
+  `Recorder.Identify` because no pattern can find them: its broker, logins,
+  networks (SSID) and device names.
 - **A bridge may have to act on this.** Without credentials the page answers
   requests for an IP address, `localhost`, the name in `Options.Bind` and the
   names in `Options.AllowedHosts`; a request for another name gets a 403 that
@@ -26,6 +44,11 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - A request that announces a body has 10 seconds to deliver it on every
   route, a bridge's own ones included, and also when the answer does not need
   the body. The event stream and requests without a body have no such limit.
+
+### Fixed
+
+- The public variant of a report turned `::` in ordinary text such as
+  `foo::bar` into the hash of an address.
 
 ## [0.9.0] - 2026-12-30
 
