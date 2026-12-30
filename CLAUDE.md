@@ -54,7 +54,8 @@ go-zendure2mqtt 0.13.0, and was extracted here.
 - Hardening (do not weaken): JSON + same-origin guard on every POST route,
   security headers, Basic auth with constant-time compare, the Host check
   without credentials (`AllowedHosts`, `TrustedProxies`; never by a
-  forwarding header), `AllowedPeers` by the connection's address, a read
+  forwarding header), `AllowedPeers` by the connection's address, `AuthorizeWrite` behind all of
+  these and in front of the body (it can only refuse), a read
   deadline on every request with a body (outermost middleware), a bound on
   open event streams, plain values only in a write, per-request and
   per-SSE-frame write deadlines, `BaseContext` tied to Run's context,

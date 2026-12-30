@@ -65,6 +65,17 @@ type Options struct {
 	// container needs, and a proxy in TrustedProxies is listed here too.
 	// Empty means every address.
 	AllowedPeers []netip.Prefix
+	// AuthorizeWrite decides by the request whether it may write through the
+	// dashboard (POST /api/write), for a bridge whose writes need more than
+	// the page does: a password, or a visitor on the same computer. It is
+	// asked after the server's own checks (peer, host, credentials, JSON and
+	// same origin), so it can refuse but not allow what they refuse, and
+	// before the body is read, which it must leave alone. An error is a 403;
+	// its text goes to the page, which shows it, and to the log. Calls may
+	// run at the same time. The page shows its controls either way, and the
+	// other routes do not ask it. Nil means whoever passes the checks may
+	// write.
+	AuthorizeWrite func(*http.Request) error
 	// Realm names the Basic-auth realm, the bridge's name; empty means
 	// "bridge".
 	Realm string
@@ -105,7 +116,8 @@ type Server struct {
 	handler http.Handler
 	bundles map[string][]byte // lang -> merged i18n bundle, built once
 	streams atomic.Int32      // open event streams, see maxStreams
-	logins  loginLog
+	logins  refusalLog
+	writes  refusalLog // of AuthorizeWrite
 
 	reportBusy atomic.Bool // a device report requested over HTTP is being cut
 }
@@ -144,7 +156,7 @@ func (s *Server) routes() *http.ServeMux {
 	// A route that changes something gets the same-origin/Content-Type
 	// guard, as the POST routes of [Server.reportRoutes] do; the GET
 	// endpoints are read-only and pose no CSRF risk.
-	mux.Handle("POST /api/write", s.requireSameOriginJSON(http.HandlerFunc(s.handleWrite)))
+	mux.Handle("POST /api/write", s.requireSameOriginJSON(s.withAuthorizeWrite(http.HandlerFunc(s.handleWrite))))
 	mux.HandleFunc("GET /api/events", s.handleEvents)
 	if s.cfg.Reports != nil {
 		s.reportRoutes(mux)
@@ -303,7 +315,7 @@ func (s *Server) withAuth(next http.Handler) http.Handler {
 		if !ok || !userOK || !passOK {
 			// A browser asks without credentials first; that is no attempt.
 			if r.Header.Get("Authorization") != "" {
-				s.logins.failed(s.log, r.RemoteAddr, time.Now())
+				s.logins.add(s.log, "web.login_failed", r.RemoteAddr, time.Now())
 			}
 			w.Header().Set("WWW-Authenticate", `Basic realm="`+s.cfg.Realm+`", charset="UTF-8"`)
 			http.Error(w, "Unauthorized", http.StatusUnauthorized)
@@ -313,22 +325,25 @@ func (s *Server) withAuth(next http.Handler) http.Handler {
 	})
 }
 
-// loginLogInterval is the least time between two log lines of failed logins,
-// so that neither a script nor a page left open floods the log.
-const loginLogInterval = time.Minute
+// refusalLogInterval is the least time between two log lines of refused
+// requests of one kind, so that neither a script nor a page left open floods
+// the log.
+const refusalLogInterval = time.Minute
 
-// loginLog logs failed logins, at most one line per loginLogInterval.
-type loginLog struct {
+// refusalLog logs refused requests of one kind, at most one line per
+// refusalLogInterval.
+type refusalLog struct {
 	mu       sync.Mutex
 	last     time.Time // the last line
-	unlogged int       // failed logins since then
+	unlogged int       // refusals since then
 }
 
-// failed logs a failed login from remoteAddr, or counts it for the next line.
-// What was typed stays out: people type a password into the wrong field.
-func (l *loginLog) failed(log *slog.Logger, remoteAddr string, now time.Time) {
+// add logs a refusal of a request from remoteAddr as event, or counts it for
+// the next line. What was typed stays out: people type a password into the
+// wrong field.
+func (l *refusalLog) add(log *slog.Logger, event, remoteAddr string, now time.Time, attrs ...any) {
 	l.mu.Lock()
-	if !l.last.IsZero() && now.Sub(l.last) < loginLogInterval {
+	if !l.last.IsZero() && now.Sub(l.last) < refusalLogInterval {
 		l.unlogged++
 		l.mu.Unlock()
 		return
@@ -341,7 +356,24 @@ func (l *loginLog) failed(log *slog.Logger, remoteAddr string, now time.Time) {
 	if host, _, err := net.SplitHostPort(remoteAddr); err == nil {
 		peer = host
 	}
-	log.Warn("web.login_failed", slog.String("peer", peer), slog.Int("unlogged", unlogged))
+	log.Warn(event, append([]any{slog.String("peer", peer), slog.Int("unlogged", unlogged)}, attrs...)...)
+}
+
+// withAuthorizeWrite asks [Options.AuthorizeWrite], when it is set, whether a
+// request may write. It stands behind every other check and in front of the
+// handler that reads the body.
+func (s *Server) withAuthorizeWrite(next http.Handler) http.Handler {
+	if s.cfg.AuthorizeWrite == nil {
+		return next
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := s.cfg.AuthorizeWrite(r); err != nil {
+			s.writes.add(s.log, "web.write_refused", r.RemoteAddr, time.Now(), slog.String("err", err.Error()))
+			s.writeError(w, http.StatusForbidden, err.Error())
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 // SameOrigin guards a state-changing route against cross-site
@@ -533,12 +565,7 @@ func (s *Server) Run(ctx context.Context) error {
 	s.log.Info("web.listening",
 		slog.String("bind", s.cfg.Bind),
 		slog.Bool("auth", s.authOn()))
-	if s.openToNetwork(ln.Addr()) {
-		s.log.Warn("web.open",
-			slog.String("bind", s.cfg.Bind),
-			slog.String("hint", "whoever reaches this address can read the page and write through it: "+
-				"set a user and a password, or bind to 127.0.0.1"))
-	}
+	s.warnOpen(ln.Addr())
 	if s.cfg.User != "" && s.cfg.Password == "" {
 		s.log.Warn("web.no_password",
 			slog.String("hint", "a user is set without a password: whoever knows the name gets in with an empty one"))
@@ -566,6 +593,21 @@ func (s *Server) Run(ctx context.Context) error {
 		}
 		return err
 	}
+}
+
+// warnOpen logs a warning when a server that listens on addr is open to the
+// network. Who may write is not said where [Options.AuthorizeWrite] decides it.
+func (s *Server) warnOpen(addr net.Addr) {
+	if !s.openToNetwork(addr) {
+		return
+	}
+	can := "read the page and write through it"
+	if s.cfg.AuthorizeWrite != nil {
+		can = "read the page"
+	}
+	s.log.Warn("web.open",
+		slog.String("bind", s.cfg.Bind),
+		slog.String("hint", "whoever reaches this address can "+can+": set a user and a password, or bind to 127.0.0.1"))
 }
 
 // openToNetwork reports whether a server that listens on addr serves other
