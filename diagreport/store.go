@@ -108,7 +108,15 @@ func Open(opts Options) (*Store, error) {
 	if err != nil {
 		return nil, fmt.Errorf("diagreport: %w", err)
 	}
+	unreadable := map[string][]string{} // by kind
 	for _, e := range entries {
+		if tempName.MatchString(e.Name()) {
+			// Left by a write that a crash or a power cut ended.
+			if err := os.Remove(filepath.Join(opts.Dir, e.Name())); err != nil {
+				s.log.Warn("diagreport.tidy_failed", "file", e.Name(), "err", err)
+			}
+			continue
+		}
 		id, ok := strings.CutSuffix(e.Name(), ".json")
 		if !ok || !validID.MatchString(id) {
 			continue
@@ -116,6 +124,8 @@ func Open(opts Options) (*Store, error) {
 		r, err := s.read(id)
 		if err != nil {
 			s.log.Warn("diagreport.unreadable", "file", e.Name(), "err", err)
+			kind, _, _ := strings.Cut(id, "-")
+			unreadable[kind] = append(unreadable[kind], e.Name())
 			continue
 		}
 		s.heads = append(s.heads, r.Summary())
@@ -123,8 +133,35 @@ func Open(opts Options) (*Store, error) {
 	s.mu.Lock()
 	s.sortAndPrune()
 	s.mu.Unlock()
+	for _, names := range unreadable {
+		s.pruneUnreadable(names)
+	}
 	return s, nil
 }
+
+// pruneUnreadable keeps the newest of the files names, one kind's that Open
+// could not read, within the bound of the reports. They may be of a later
+// version, which the user goes back to.
+func (s *Store) pruneUnreadable(names []string) {
+	written := make(map[string]time.Time, len(names))
+	for _, n := range names {
+		if fi, err := os.Stat(filepath.Join(s.opts.Dir, n)); err == nil {
+			written[n] = fi.ModTime()
+		}
+	}
+	slices.SortFunc(names, func(a, b string) int { return written[b].Compare(written[a]) })
+	for _, n := range names[min(len(names), s.keepN):] {
+		if err := os.Remove(filepath.Join(s.opts.Dir, n)); err != nil {
+			s.log.Warn("diagreport.tidy_failed", "file", n, "err", err)
+		}
+	}
+}
+
+// tempPrefix starts the name of a report's file while it is written, and
+// tempName is such a name as os.CreateTemp makes it.
+const tempPrefix = ".report-"
+
+var tempName = regexp.MustCompile(`^` + regexp.QuoteMeta(tempPrefix) + `\d+$`)
 
 // validID is a report id as [newID] makes it.
 var validID = regexp.MustCompile(`^[a-z]{1,16}-[0-9a-f]{16}$`)
@@ -229,7 +266,7 @@ func (s *Store) write(r *Report) error {
 	if err != nil {
 		return err
 	}
-	f, err := os.CreateTemp(s.opts.Dir, ".report-*")
+	f, err := os.CreateTemp(s.opts.Dir, tempPrefix+"*")
 	if err != nil {
 		return err
 	}
