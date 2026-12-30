@@ -64,7 +64,8 @@
 // operation is kept compact, without log and messages. A long log text is
 // cut as it is captured ([Capture]), and a report is capped
 // at [DefaultMaxBytes]; [Report.Issue] is capped at [IssueMaxChars], below
-// GitHub's limit for an issue body.
+// GitHub's limit for an issue body. In Markdown the text of a device, a cloud
+// or a user is shown as code, so that it is neither link, mention nor HTML.
 //
 // The package depends on the standard library only, like the rest of
 // this module, and not on the dashboard server, so it can move to a module
