@@ -7,6 +7,7 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- `SECURITY.md`: how to report a vulnerability privately, and the scope.
 - `diagreport.CaptureOptions.RingBytes` and `SubjectRingBytes`: what the
   rings of recent log records hold in memory (default 2 MiB, and 512 KiB per
   subject). An open report keeps at most 4 MiB of log, or

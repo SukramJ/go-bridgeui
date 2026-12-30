@@ -175,6 +175,11 @@ reports := &bridgeui.DeviceReports{Store: store, Onboarding: onboarding}
 //   "report": func(_ context.Context, v publisher.SetValue) { reports.Request(ctx, v.Text) }
 ```
 
+## Security
+
+[Who may open the page](#who-may-open-the-page) says what the page checks.
+Report a vulnerability privately, see [SECURITY.md](SECURITY.md).
+
 ## Development
 
 ```sh
