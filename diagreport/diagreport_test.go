@@ -545,6 +545,34 @@ func TestStorePersistsAndPrunes(t *testing.T) {
 	}
 }
 
+// Beyond the bound the failed reports of a device or a recording go before those
+// that hold data, oldest first, but never the newest, which was just asked for.
+// Of the other kinds the oldest goes: there a failure is what a report is for.
+func TestStorePrunesFailedDeviceReportsFirst(t *testing.T) {
+	for kind, want := range map[Kind]string{KindDevice: "6 4 1", KindRecording: "6 4 1", KindCommand: "6 5 4"} {
+		f := newFixture(t, Options{Dir: t.TempDir(), Keep: 3})
+		clock := time.Date(2026, 12, 30, 10, 0, 0, 0, time.UTC)
+		f.store.opts.Now = func() time.Time { clock = clock.Add(time.Second); return clock }
+		finish := func(trigger string, err error) {
+			f.store.Begin(kind, Begin{Trigger: trigger}).Finish(err)
+		}
+		for i, failed := range []bool{false, false, true, true, false, true, true} {
+			var err error
+			if failed {
+				err = errors.New("x")
+			}
+			finish(fmt.Sprint(i), err)
+		}
+		got := make([]string, 0, 3)
+		for _, h := range f.store.List(kind) {
+			got = append(got, h.Trigger)
+		}
+		if strings.Join(got, " ") != want {
+			t.Errorf("%s: kept %v, want %s", kind, got, want)
+		}
+	}
+}
+
 // A report the disk refuses stays readable for as long as the list has it,
 // and no longer: the bound per kind holds for the memory as for the files.
 func TestStoreKeepsWhatTheDiskRefuses(t *testing.T) {
