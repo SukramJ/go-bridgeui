@@ -242,7 +242,7 @@ func TestBuiltInBundlesComplete(t *testing.T) {
 func TestAssetsServed(t *testing.T) {
 	ts := newTestServer(Options{}, &fakeBackend{})
 	defer ts.Close()
-	for _, path := range []string{"/", "/app.js", "/app.css", "/i18n/en.json", "/i18n/de.json"} {
+	for _, path := range []string{"/", "/app.js", "/theme.js", "/app.css", "/i18n/en.json", "/i18n/de.json"} {
 		res, err := http.Get(ts.URL + path)
 		if err != nil {
 			t.Fatal(err)
@@ -373,7 +373,7 @@ func TestTablesAndLinks(t *testing.T) {
 }
 
 // Every colour in app.css is a token: a literal colour may only appear in a
-// custom-property declaration, so the Home Assistant theme app.js copies
+// custom-property declaration, so the Home Assistant theme theme.js copies
 // onto the tokens reaches every element.
 func TestStylesheetColoursAreTokens(t *testing.T) {
 	b, err := staticFS.ReadFile("static/app.css")
@@ -393,10 +393,10 @@ func TestStylesheetColoursAreTokens(t *testing.T) {
 	}
 }
 
-// Each token app.js maps a Home Assistant variable onto is declared in
+// Each token theme.js maps a Home Assistant variable onto is declared in
 // app.css, and both palettes define the same set of tokens.
 func TestHomeAssistantTokenMapping(t *testing.T) {
-	js, err := staticFS.ReadFile("static/app.js")
+	js, err := staticFS.ReadFile("static/theme.js")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -404,9 +404,9 @@ func TestHomeAssistantTokenMapping(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	block := regexp.MustCompile(`(?s)const HA_TOKENS = \[(.*?)\n\];`).FindSubmatch(js)
+	block := regexp.MustCompile(`(?s)const HA_TOKENS = \[(.*?)\n\s*\];`).FindSubmatch(js)
 	if block == nil {
-		t.Fatal("HA_TOKENS not found in app.js")
+		t.Fatal("HA_TOKENS not found in theme.js")
 	}
 	mapped := regexp.MustCompile(`\["(--[a-z-]+)", \[`).FindAllSubmatch(block[1], -1)
 	if len(mapped) < 10 {
@@ -414,7 +414,7 @@ func TestHomeAssistantTokenMapping(t *testing.T) {
 	}
 	for _, m := range mapped {
 		if !regexp.MustCompile(`(?m)^\s*` + regexp.QuoteMeta(string(m[1])) + `:`).Match(css) {
-			t.Errorf("app.js maps %s, which app.css does not declare", m[1])
+			t.Errorf("theme.js maps %s, which app.css does not declare", m[1])
 		}
 	}
 

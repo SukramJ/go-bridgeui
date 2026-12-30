@@ -144,7 +144,7 @@ func (s *Server) routes() *http.ServeMux {
 		s.cfg.Routes(mux)
 	}
 
-	// The SPA: index.html + app.css + app.js. http.FileServerFS serves
+	// The SPA: index.html + app.css + app.js + theme.js. http.FileServerFS serves
 	// "/" as index.html and 404s unknown paths — there is no client-side
 	// routing to fall back for, so the default behaviour is exactly right.
 	sub, err := fs.Sub(staticFS, "static")

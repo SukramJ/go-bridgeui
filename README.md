@@ -69,6 +69,10 @@ of like things, placed by `Section.Tables`. `Layout.Links` adds navigation
 entries to pages the bridge serves itself. A bridge with no writable item
 has no Control section.
 
+A page of the bridge's own takes the dashboard's look, light, dark and Home
+Assistant's theme from two files in its head: `app.css`, and `theme.js` as a
+plain `<script src="theme.js"></script>` without `defer`.
+
 A bridge with an API of its own registers it through `Options.Routes`. The
 routes run behind the same auth and hardening. A mutating route is wrapped in
 `bridgeui.SameOrigin`. `Options.HealthProbe` makes `/api/health` answer 503
@@ -169,7 +173,7 @@ reports := &bridgeui.DeviceReports{Store: store, Onboarding: onboarding}
 
 ```sh
 make setup   # pinned tooling + git hooks
-make check   # vet + gofumpt + golangci-lint + app.js syntax + tests (-race)
+make check   # vet + gofumpt + golangci-lint + JavaScript syntax + tests (-race)
 ```
 
 MIT licensed; the default colours are the Home Assistant frontend's, see
