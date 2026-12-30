@@ -21,6 +21,18 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   its steps are cut alike. The console and any other wrapped handler still get
   every record unchanged. A bridge that logs a whole payload for a report now
   has its first 4 KiB there; a `Section` is not cut.
+- The public variant of a report also hashes the host name in a lookup, dial
+  or certificate error (and a host name with a dot then in the whole report),
+  e-mail addresses, the user in a home directory, MAC addresses with dots or
+  underscores, and addresses next to a colon or an underscore.
+- The documentation says which names a bridge has to give to
+  `Recorder.Identify` because no pattern can find them: its broker, logins,
+  networks (SSID) and device names.
+
+### Fixed
+
+- The public variant of a report turned `::` in ordinary text such as
+  `foo::bar` into the hash of an address.
 
 ## [0.8.0] - 2026-12-29
 

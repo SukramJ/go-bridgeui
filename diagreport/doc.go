@@ -48,10 +48,14 @@
 // replaced, every secret value it knows is scrubbed from every text, and
 // "password=…" or "Bearer …" in a text is cut. [Report.Public]
 // additionally replaces every identifier that points at a home or a
-// person — the identifiers the recorder named ([Recorder.Identify]), IP
-// and MAC addresses, host names, serials, URLs — by a hash stable within
-// the report, so references stay readable; the model, firmware and the
-// device's feature schema stay.
+// person by a hash stable within the report, so references stay readable:
+// the identifiers the recorder named ([Recorder.Identify]), attribute values
+// whose key names one (a host, a serial, an SSID), and in free text IP and
+// MAC addresses, URLs, e-mail addresses, the user of a home directory and
+// the host in a lookup, dial or certificate error. The model, firmware and
+// the device's feature schema stay, and so does any other name in a free
+// text: a bridge has to name its broker, logins, networks and devices with
+// [Recorder.Identify].
 //
 // [Store] keeps the newest reports per kind in a directory, so a report
 // survives the restart that often follows a failure; a successful

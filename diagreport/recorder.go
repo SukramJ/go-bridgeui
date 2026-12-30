@@ -138,6 +138,13 @@ func (r *Recorder) edit(fn func(*Report)) {
 // Identify names values that identify a home or a person (a haId, a
 // serial, a host), with the class their public hash is prefixed with.
 // The public variant hashes them wherever they appear, in free text too.
+//
+// A bridge names every name it knows of its home, in every report: the
+// broker's host, the logins, the devices' names, serials, hosts and networks
+// (SSID), and its own paths outside a container. A pattern finds only what
+// has the form of an identifier ([Report.Public]); an SSID or a user name has
+// none. Leave out a name every installation may have ("mqtt"): hashing it
+// makes the log unreadable.
 func (r *Recorder) Identify(class string, values ...string) {
 	r.edit(func(rep *Report) {
 		for _, v := range values {

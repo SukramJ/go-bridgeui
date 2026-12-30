@@ -103,9 +103,13 @@ Package [`diagreport`](diagreport/doc.go) records one report per
 operation — start, connection, command, discovery, a device profile, a
 learn recording — with the operation's debug log whatever the console's
 level, a diagnosis (code, who acts, what to try), and two variants: the
-full one without secrets, and the public one with every identifier
+full one without secrets, and the public one with the identifiers
 hashed, which goes into an issue inline (`Report.Issue`,
-`Report.IssueURL`).
+`Report.IssueURL`). In free text the public variant finds addresses, URLs,
+e-mail addresses, home directories and the host in a lookup, dial or
+certificate error by their form; every other name of the home (broker,
+logins, SSIDs, device names) the bridge has to name with
+`Recorder.Identify`, in every report.
 
 ```go
 red := diagreport.NewRedactor(cfg.MQTTPassword, cfg.WebPassword)
@@ -116,6 +120,8 @@ store, err := diagreport.Open(diagreport.Options{Dir: dataDir, Bridge: build, Ca
 
 rec := store.Begin(diagreport.KindConnection, diagreport.Begin{Subject: id, Model: model, Trigger: "offline"})
 rec.Identify("device", id, host)
+rec.Identify("host", cfg.MQTTServer)
+rec.Identify("name", cfg.MQTTLogin, cfg.WebUser)
 st := rec.Step("handshake")
 err = handshake(rec.Context(ctx))
 st.End(err)
