@@ -20,6 +20,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/SukramJ/go-bridgeui/diagreport"
@@ -99,6 +100,7 @@ type Server struct {
 	log     *slog.Logger
 	handler http.Handler
 	bundles map[string][]byte // lang -> merged i18n bundle, built once
+	streams atomic.Int32      // open event streams, see maxStreams
 }
 
 // New builds a Server. It does not bind a socket — call [Server.Run].

@@ -121,8 +121,8 @@ section labels through `Options.Translations`.
 | `GET /api/items` | writable items |
 | `GET /api/config` | configuration tiles |
 | `GET /api/ui` | `{language, layout}` |
-| `GET /api/events` | SSE, `update` events carrying `{health, snapshot}` |
-| `POST /api/write` | `{"device", "key", "value"}`, `application/json`, same-origin only |
+| `GET /api/events` | SSE, `update` events carrying `{health, snapshot}`; 503 beyond 64 open streams |
+| `POST /api/write` | `{"device", "key", "value"}`, `value` a string, number or boolean, `application/json`, same-origin only |
 | `GET /i18n/<lang>.json` | built-in + bridge bundle |
 | `GET /api/reports` | report heads, running recordings, issue repository (with `Options.Reports`) |
 | `GET /api/reports/{id}` | `{report, issue, issue_url, issue_inline}` |
