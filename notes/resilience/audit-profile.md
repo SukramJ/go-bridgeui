@@ -37,7 +37,7 @@ neither the documentation nor the code answers the question.
 | --- | --- | --- | --- |
 | Reports of v0.5.0, the first release with reports, to v0.12.0 | the present release | the format is the same in all of them: `v1`, with the same JSON fields | not stated as a promise; read from the release tags |
 | Reports of a later format | an older release | skipped with `diagreport.unreadable` in the log. Since v0.10.0 at most `Options.Keep` of them stay per kind; before that, all | the comment at `pruneUnreadable` in `diagreport/store.go` |
-| An open page of the former release | the bridge after its update | a reload brings the new files (`ETag`, `no-cache`); a page that stays open: not stated | `revalidating` in `server.go` |
+| An open page of the former release | the bridge after its update | a reload brings the new files (`ETag`, `no-cache`); a page that stays open says that the bridge was updated | `revalidating` in `server.go` |
 | The Go API | v0.x: a breaking change is made in the seven bridges in step | the former version in `go.mod` | `CLAUDE.md`, "API stability" |
 
 The first release of each bridge that could write such files uses v0.7.0:
@@ -64,8 +64,8 @@ points, the documentation does not state it yet and this decision counts.
 | --- | --- | --- | --- |
 | The report directory | `Open` returns an error; what then happens is the bridge's choice | the report stays in memory with `diagreport.write_failed`; the next report tries the disk again | `Open`, `keep` in `diagreport/store.go` |
 | The listen address | `Run` returns the error and does not try again | not stated | `Run` in `server.go` |
-| The bridge's `Backend`, `Onboarding`, `Options` callbacks | required | a panic while a device is read or a recording is fed ends that report only; a panic in a handler is caught by `net/http`. A call that does not return: not stated | `deviceProfile` in `reports.go`, `guard` in `diagreport/recordings.go` |
-| The bridge (seen from the page) | not stated | "No connection"; the stream is opened again by the browser, or after 5 s when a proxy answered with an error | `connectSSE` in `static/app.js` |
+| The bridge's `Backend`, `Onboarding`, `Options` callbacks | required | a panic while a device is read or a recording is fed ends that report only; a panic in a handler is caught by `net/http`. So does one in the callbacks of `diagreport.Options`. Reading a device is given up after 2 min, the end of a feed after 5 s; another call that does not return holds its caller | `limitedProfile` in `reports.go`, `guard` in `diagreport/recordings.go` |
+| The bridge (seen from the page) | what is missing is loaded with the next frame | "No connection", also after 20 s without a frame; the stream is opened again by the browser, or after 5 s when a proxy answered with an error | `connectSSE` in `static/app.js` |
 | The publisher of report heads | the newest head waits | tried again after 30 s, until it works or a newer head replaces it | `Heads.Run` in `diagreport/heads.go` |
 
 ## Promises
@@ -73,9 +73,9 @@ points, the documentation does not state it yet and this decision counts.
 | Event | What the documentation promises | Where |
 | --- | --- | --- |
 | Restart | the newest reports of each kind survive | `diagreport/doc.go`; `Options.Dir` |
-| Restart during a recording or an open report | not stated; `Store.StopAll` is there for the bridge to call | `diagreport/recordings.go` |
+| Restart during a recording or an open report | `Run` ends and keeps the recordings; another open report is lost | `diagreport/recordings.go` |
 | Crash or power cut during a write | the next `Open` removes the temporary file | changelog 0.10.0; `Open` in `diagreport/store.go` |
-| Power cut after a report was kept | not stated | |
+| Power cut after a report was kept | the file is synced before an older one goes | changelog |
 | Full or read-only disk | the report can be opened until newer ones replace it or the bridge restarts | changelog 0.7.1; `keep` in `diagreport/store.go` |
 | A file that cannot be read | logged, skipped, never taken for a report | `Open` in `diagreport/store.go` |
 | Backup and restore of the reports | not stated | |
@@ -84,7 +84,7 @@ points, the documentation does not state it yet and this decision counts.
 | Stop | `Run` ends when its context does; open streams end with it, other requests have 5 s, then they are cut | `Run` in `server.go` |
 | A client that does not read or does not send | 30 s for an answer, 15 s for a frame of the stream, 10 s for a body | `writeDeadline`, `bodyTimeout` in `server.go`; `sseWriteTimeout` in `api.go` |
 | The bridge restarts while the page is open | the page connects again within seconds and says "No connection" until then | changelog 0.7.2 |
-| A clock that jumps | not stated | |
+| A clock that jumps | a new report stays; ages follow the bridge's clock | changelog |
 | Months of running | tokens that replace each other do not pile up (`AddRotatingSecret`); else not stated | changelog 0.11.0 |
 
 ## Growth
@@ -95,7 +95,7 @@ points, the documentation does not state it yet and this decision counts.
 | Files that cannot be read | 20 per kind | `pruneUnreadable` in `diagreport/store.go` |
 | Log rings | 2000 records or 2 MiB; per subject 500 or 512 KiB, 64 subjects | `diagreport/capture.go` |
 | Log of an open report | 20,000 records or 4 MiB | `diagreport/recorder.go` |
-| Messages, steps, changes, events and marks of an open report | not stated; the size is cut when it is finished | `diagreport/recorder.go` |
+| Messages, steps, changes, events and marks of an open report | 10,000 messages, changes and events each; steps and marks not stated. The size is cut when it is finished | `diagreport/recorder.go` |
 | Recordings at once | 2, for 15 minutes, at most 1 hour | `diagreport/recordings.go` |
 | Open reports of the bridge | not stated | `Store.Begin` in `diagreport/recorder.go` |
 | Secrets the redactor knows | 64 rotating ones; the others for good | `diagreport/redact.go` |
@@ -124,7 +124,7 @@ No check runs the server for hours or counts what stays behind.
 
 | Limit | Where it is recorded |
 | --- | --- |
-| A report the disk refused is gone with the process | changelog 0.7.1 |
+| A report the disk refused, and that could not be written later, is gone with the process; the page does not mark it. Owner, 2027-01-01 | README, "Diagnostic reports" |
 | Of report heads only the newest is published, and none at start | `Heads` in `diagreport/heads.go` |
 | A device report over MQTT that arrives while one runs is dropped with a warning | `DeviceReports` in `reports.go` |
 | No write time limit for the whole server, since it would end the event stream | `Run` in `server.go` |
@@ -138,8 +138,8 @@ dependencies, F long runs, G locks and callbacks, H load, I notice and repair.
 
 | # | Slice (event, process) | Files | Catalogue topics | Last audit |
 | --- | --- | --- | --- | --- |
-| 1 | Upgrade, downgrade and restore of the report directory, by the bridge that opens it | `diagreport/store.go`, `diagreport/report.go`, `diagreport/device.go` | A, B, I | |
-| 2 | A report is written while the disk is full, the power goes or the clock is wrong | `diagreport/store.go`, `diagreport/recorder.go` | C, F, I | |
-| 3 | The bridge starts and stops, also with open streams, reports and recordings | `server.go`, `api.go`, `reports.go`, `diagreport/recordings.go` | D, G | |
-| 4 | The bridge restarts or is updated while the page is open in a browser | `static/`, `api.go`, `server.go` | A, E, I | |
-| 5 | Months of running, many clients, callbacks that wait | `api.go`, `notify.go`, `reports.go`, `diagreport/capture.go`, `diagreport/recorder.go`, `diagreport/redact.go`, `diagreport/heads.go` | F, G, H | |
+| 1 | Upgrade, downgrade and restore of the report directory, by the bridge that opens it | `diagreport/store.go`, `diagreport/report.go`, `diagreport/device.go` | A, B, I | 2027-01-01, on bace4c8 |
+| 2 | A report is written while the disk is full, the power goes or the clock is wrong | `diagreport/store.go`, `diagreport/recorder.go` | C, F, I | 2027-01-01, on bace4c8 |
+| 3 | The bridge starts and stops, also with open streams, reports and recordings | `server.go`, `api.go`, `reports.go`, `diagreport/recordings.go` | D, G | 2027-01-01, on bace4c8 |
+| 4 | The bridge restarts or is updated while the page is open in a browser | `static/`, `api.go`, `server.go` | A, E, I | 2027-01-01, on bace4c8 |
+| 5 | Months of running, many clients, callbacks that wait | `api.go`, `notify.go`, `reports.go`, `diagreport/capture.go`, `diagreport/recorder.go`, `diagreport/redact.go`, `diagreport/heads.go` | F, G, H | 2027-01-01, on bace4c8 |

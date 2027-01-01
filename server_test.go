@@ -734,6 +734,9 @@ func TestSSEStalledClientUnblocksViaWriteDeadline(t *testing.T) {
 		changes:  make(chan struct{}),
 		onCancel: func() { close(handlerDone) },
 	}
+	gap := minFrameGap
+	minFrameGap = 0 // as many frames as it takes to fill the buffers
+	defer func() { minFrameGap = gap }()
 	ts := newTestServer(Options{}, fb)
 	defer ts.Close()
 

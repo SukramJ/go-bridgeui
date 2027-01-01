@@ -25,7 +25,8 @@ import (
 type Onboarding interface {
 	// DeviceProfile reads device's profile: its model, whether the bridge
 	// curates the model, and every capability with its current value and
-	// coverage. ctx carries the report's recorder.
+	// coverage. ctx carries the report's recorder and ends after two minutes;
+	// the report does not wait longer for it.
 	DeviceProfile(ctx context.Context, device string) (model string, profile diagreport.DeviceProfile, err error)
 	// Watch feeds device's changes into a learn recording; see
 	// [diagreport.Watch].
@@ -155,7 +156,7 @@ func (s *Server) decode(w http.ResponseWriter, r *http.Request, v any) bool {
 func DeviceReport(ctx context.Context, store *diagreport.Store, ob Onboarding, device, trigger string) (*diagreport.Report, error) {
 	rec := store.Begin(diagreport.KindDevice, diagreport.Begin{Subject: device, Trigger: trigger, KeepLog: true})
 	rec.Identify("device", device)
-	model, profile, err := deviceProfile(rec.Context(ctx), ob, device, rec)
+	model, profile, err := limitedProfile(rec.Context(ctx), ob, device, rec)
 	rec.SetModel(model)
 	if err == nil {
 		rec.SetDevice(profile)
@@ -166,6 +167,43 @@ func DeviceReport(ctx context.Context, store *diagreport.Store, ob Onboarding, d
 // maxStackBytes bounds the stack a report shows of a panic: the callers next
 // to it.
 const maxStackBytes = 8 << 10
+
+// profileLimit bounds reading one device, and profileGrace how long a bridge
+// that ignores the end of its context is waited for. Vars, not consts, so tests
+// can shorten them.
+var (
+	profileLimit = 2 * time.Minute
+	profileGrace = 5 * time.Second
+)
+
+// limitedProfile is deviceProfile within profileLimit: a device that never
+// answers would otherwise refuse every further report until a restart.
+func limitedProfile(ctx context.Context, ob Onboarding, device string, rec *diagreport.Recorder) (string, diagreport.DeviceProfile, error) {
+	ctx, cancel := context.WithTimeout(ctx, profileLimit)
+	defer cancel()
+	type answer struct {
+		model   string
+		profile diagreport.DeviceProfile
+		err     error
+	}
+	done := make(chan answer, 1)
+	go func() {
+		var a answer
+		a.model, a.profile, a.err = deviceProfile(ctx, ob, device, rec)
+		done <- a
+	}()
+	select {
+	case a := <-done:
+		return a.model, a.profile, a.err
+	case <-ctx.Done():
+	}
+	select {
+	case a := <-done:
+		return a.model, a.profile, a.err
+	case <-time.After(profileGrace):
+		return "", diagreport.DeviceProfile{}, fmt.Errorf("reading the device did not end: %w", ctx.Err())
+	}
+}
 
 // deviceProfile is ob.DeviceProfile with a panic turned into an error: a bug in
 // reading one device then costs its report and not the process.
@@ -247,7 +285,9 @@ func (s *Server) handleReportCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer s.reportBusy.Store(false)
-	rep, err := DeviceReport(r.Context(), s.cfg.Reports, s.cfg.Onboarding, req.Device, "request")
+	ctx, cancel := s.forBridge(w, r)
+	defer cancel()
+	rep, err := DeviceReport(ctx, s.cfg.Reports, s.cfg.Onboarding, req.Device, "request") //nolint:contextcheck // forBridge derives it from the request, without its end
 	if errors.Is(err, ErrUnknownDevice) {
 		s.writeError(w, http.StatusNotFound, err.Error())
 		return
@@ -265,7 +305,9 @@ func (s *Server) handleRecordingStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ob := s.cfg.Onboarding
-	id, err := s.cfg.Reports.StartRecording(r.Context(), diagreport.Begin{Subject: req.Device}, 0,
+	ctx, cancel := s.forBridge(w, r)
+	defer cancel()
+	id, err := s.cfg.Reports.StartRecording(ctx, diagreport.Begin{Subject: req.Device}, 0, //nolint:contextcheck // forBridge derives it from the request, without its end
 		func(ctx context.Context, rec *diagreport.Recorder) ([]diagreport.Attr, time.Duration, func(), error) {
 			return ob.Watch(ctx, req.Device, rec)
 		})
@@ -301,6 +343,8 @@ func (s *Server) handleRecordingMark(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleRecordingStop(w http.ResponseWriter, r *http.Request) {
+	_, cancel := s.forBridge(w, r)
+	defer cancel()
 	rep, err := s.cfg.Reports.StopRecording(r.PathValue("id"), "user")
 	if err != nil {
 		s.writeError(w, http.StatusNotFound, err.Error())

@@ -10,6 +10,7 @@ import (
 	"runtime/debug"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -38,7 +39,8 @@ var (
 // ([Recorder.Change], [Recorder.Event]) and returns the current values, the
 // read interval (zero when the device pushes every change) and a func that
 // stops the feed. It may set the model ([Recorder.SetModel]). ctx ends when
-// the recording ends.
+// the recording ends, before stop is called. The report does not wait longer
+// than five seconds for stop.
 type Watch func(ctx context.Context, rec *Recorder) (baseline []Attr, interval time.Duration, stop func(), err error)
 
 // ActiveRecording is a running recording's head.
@@ -131,17 +133,29 @@ func (s *Store) MarkRecording(id, text, note string) error {
 }
 
 // StopRecording ends the running recording id with reason ("user",
-// "limit", "offline") and returns its kept report.
+// "limit", "offline", "shutdown") and returns its kept report.
 func (s *Store) StopRecording(id, reason string) (*Report, error) {
 	s.recMu.Lock()
 	a, ok := s.recs[id]
-	delete(s.recs, id)
-	s.recMu.Unlock()
 	if !ok {
+		s.recMu.Unlock()
 		return nil, ErrNoRecording
 	}
+	delete(s.recs, id)
+	ended, stop := make(chan struct{}), a.stop
+	s.ends[id] = ended
+	s.recMu.Unlock()
+	defer func() {
+		s.recMu.Lock()
+		delete(s.ends, id)
+		s.recMu.Unlock()
+		close(ended)
+	}()
 	a.timer.Stop()
-	err := a.rec.guardStop(a.stop)
+	if stop != nil {
+		a.cancel() // the feed may wait for this before stop returns
+	}
+	err := a.rec.guardStop(stop)
 	a.rec.StopRecording(reason)
 	rep := a.rec.Finish(err)
 	a.cancel() // last: a watch that still starts returns now, and its error is not the report's
@@ -166,19 +180,43 @@ func (r *Recorder) guard(fn func() error) (err error) {
 	return fn()
 }
 
-// guardStop ends a feed; stop may be nil.
+// stopLimit bounds the wait for a bridge's func that ends a feed. A var, not a
+// const, so tests can shorten it.
+var stopLimit = 5 * time.Second
+
+// guardStop ends a feed; stop may be nil. What was recorded does not depend on
+// it, so one that does not return is left behind after stopLimit.
 func (r *Recorder) guardStop(stop func()) error {
 	if stop == nil {
 		return nil
 	}
-	return r.guard(func() error { stop(); return nil })
+	done := make(chan error, 1)
+	go func() { done <- r.guard(func() error { stop(); return nil }) }()
+	limit := time.NewTimer(stopLimit)
+	defer limit.Stop()
+	select {
+	case err := <-done:
+		return err
+	case <-limit.C:
+		r.s.log.Warn("diagreport.feed_hangs", "id", r.ID(), "after", stopLimit)
+		return nil
+	}
 }
 
-// StopAll ends every running recording, as at shutdown.
+// StopAll ends every running recording and returns when each one's report is
+// kept, also of those that are ending already. [bridgeui.Server.Run] calls it
+// when it stops.
 func (s *Store) StopAll(reason string) {
-	for _, r := range s.Recordings() {
-		_, _ = s.StopRecording(r.ID, reason)
+	var wg sync.WaitGroup
+	s.recMu.Lock()
+	for _, ended := range s.ends {
+		wg.Go(func() { <-ended })
 	}
+	for id := range s.recs {
+		wg.Go(func() { _, _ = s.StopRecording(id, reason) })
+	}
+	s.recMu.Unlock()
+	wg.Wait()
 }
 
 // Recordings returns the running recordings, oldest first.

@@ -142,12 +142,12 @@ section labels through `Options.Translations`.
 | Route | |
 |---|---|
 | `GET /api/health` | health |
-| `GET /api/status` | `{health, snapshot}` |
+| `GET /api/status` | `{health, snapshot, now, page, rev}`: `now` is the bridge's clock, `page` changes with the version of the page, `rev` with the items and the configuration |
 | `GET /api/snapshot` | snapshot |
 | `GET /api/items` | writable items |
 | `GET /api/config` | configuration tiles |
 | `GET /api/ui` | `{language, layout}` |
-| `GET /api/events` | SSE, `update` events carrying `{health, snapshot}`; 503 beyond 64 open streams |
+| `GET /api/events` | SSE, `update` events carrying what `GET /api/status` answers, on every change (at most four a second) and every 5 s; 503 beyond 64 open streams |
 | `POST /api/write` | `{"device", "key", "value"}`, `value` a string, number or boolean, `application/json`, same-origin only; 403 when `Options.AuthorizeWrite` refuses |
 | `GET /i18n/<lang>.json` | built-in + bridge bundle |
 | `GET /api/reports` | report heads, running recordings, issue repository (with `Options.Reports`) |
@@ -199,7 +199,24 @@ go heads.Run(ctx, func(ctx context.Context, b []byte) error {
 reports := &bridgeui.DeviceReports{Store: store, Onboarding: onboarding}
 // InstanceConfig.Commands:
 //   "report": func(_ context.Context, v publisher.SetValue) { reports.Request(ctx, v.Text) }
+// At the end, after the broker connection: reports.Wait()
 ```
+
+What a bridge need not do itself:
+
+- `Server.Run` ends running learn recordings when it stops and keeps their
+  reports. A bridge that runs recordings without it calls `Store.StopAll`.
+- `Open` always succeeds. Reports the directory does not take wait in memory,
+  and are written after the next one it takes. What still waits is lost with
+  the process.
+- A panic in `Classifiers`, `Environment`, `Describe` or `OnReport` is logged
+  (`diagreport.callback_panic`) and costs only what that func adds.
+- Reading a device is given up after two minutes, the end of a feed after five
+  seconds.
+
+The page reads the items and the configuration again when they change, so
+`Backend.Items` and `Backend.Config` are called for every frame and must be
+quick.
 
 ## Security
 

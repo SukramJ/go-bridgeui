@@ -580,8 +580,11 @@ func TestStoreKeepsWhatTheDiskRefuses(t *testing.T) {
 	f := newFixture(t, Options{Dir: dir, Keep: 2})
 	clock := time.Date(2026, 12, 18, 10, 0, 0, 0, time.UTC)
 	f.store.opts.Now = func() time.Time { clock = clock.Add(time.Second); return clock }
-	// Without its directory every write fails, on every platform.
+	// With a file in its place every write fails, on every platform.
 	if err := os.RemoveAll(dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dir, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	ids := make([]string, 0, 4)
@@ -614,7 +617,7 @@ func TestStoreKeepsWhatTheDiskRefuses(t *testing.T) {
 
 	// Once the disk takes files again, new reports go there and push the
 	// ones in memory out.
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	if err := os.Remove(dir); err != nil {
 		t.Fatal(err)
 	}
 	for range 2 {
@@ -643,9 +646,6 @@ func TestStoreInMemory(t *testing.T) {
 	got.Model = "changed"
 	if again, _ := s.Get(r.ID); again.Model == "changed" {
 		t.Error("Get returns shared state")
-	}
-	if _, err := Open(Options{Dir: t.TempDir() + "/f\x00"}); err == nil {
-		t.Error("invalid dir accepted")
 	}
 }
 

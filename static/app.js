@@ -2,8 +2,8 @@
 // Copyright (C) 2026 The go-bridgeui Authors.
 //
 // go-bridgeui dashboard logic. Plain ES module-free vanilla JS: load the
-// layout + language, the writable items and the configuration once, then
-// live-update from the SSE stream. No framework, no build step.
+// layout + language once, then live-update from the SSE stream, whose frames
+// say when to read the writable items and the configuration again. No framework, no build step.
 //
 // The page is the bridge's data: GET api/ui names the data sections and the
 // groups they show, every value arrives with its name and unit, every
@@ -27,7 +27,8 @@ let subSection = null; // id of the section that shows Entry.sub cards
 let items = []; // writable items
 let itemsByKey = dict();
 let latest = { health: {}, snapshot: { devices: [] } };
-let selected = null; // selected device id
+let selected = null; // id of the device shown
+let wanted = null; // id of the device chosen; not shown while the bridge has no such device
 
 // ---------- i18n ----------
 function t(key) {
@@ -45,16 +46,20 @@ function tf(key, params) {
   return s;
 }
 
+// loadI18n reports whether it got the bundle.
 async function loadI18n(lang) {
   LANG = lang === "de" ? "de" : "en";
   LOCALE = LANG === "de" ? "de-DE" : "en-US";
   document.documentElement.lang = LANG;
+  let ok = true;
   try {
     I18N = dict(await fetchJSON("i18n/" + LANG + ".json"));
   } catch (e) {
     I18N = dict(); // fall back to raw keys / English HTML defaults
+    ok = false;
   }
   applyStaticI18n();
+  return ok;
 }
 
 // applyStaticI18n fills every element carrying a data-i18n / data-i18n-title
@@ -74,31 +79,63 @@ function applyStaticI18n() {
 document.addEventListener("DOMContentLoaded", init);
 
 async function init() {
-  selected = storageGet(DEVICE_KEY);
+  wanted = storageGet(DEVICE_KEY);
   // Layout and language first, so every section exists and every string
   // is localised before the first frame. Relative URLs (no leading slash)
   // keep the SPA working behind the Home-Assistant ingress path prefix.
-  let ui = null;
-  try {
-    ui = await fetchJSON("api/ui");
-  } catch (e) {
-    /* render the fixed sections only */
-  }
-  if (ui) applyLayout(ui.layout || {});
-  await loadI18n((ui && ui.language) || "en");
-  initNav();
-  try {
-    indexItems(await fetchJSON("api/items"));
-  } catch (e) {
-    toast(t("toast.itemsFail") + e.message, "err");
-  }
-  try {
-    setGrid("config-grid", (await fetchJSON("api/config")).map(tileView));
-  } catch (e) {
-    /* non-critical */
-  }
+  await loadPage();
+  document.getElementById("update-reload").addEventListener("click", () => location.reload());
   connectSSE();
   initDiag();
+}
+
+let layoutLoaded = false;
+let textsLoaded = false;
+let pageLoading = false;
+
+// loadPage loads the layout and the texts, as far as they are missing. Without
+// them the page has its fixed sections only, and the next frame asks again.
+async function loadPage() {
+  if (pageLoading || (layoutLoaded && textsLoaded)) return;
+  pageLoading = true;
+  try {
+    const ui = await fetchJSON("api/ui");
+    if (!layoutLoaded) {
+      layoutLoaded = true; // applyLayout adds its sections, so once
+      applyLayout(ui.layout || {});
+    }
+    textsLoaded = await loadI18n(ui.language);
+  } catch (e) {
+    /* render the fixed sections only */
+  } finally {
+    pageLoading = false;
+  }
+  initNav();
+}
+
+let loadedRev = null; // the frame's rev the items and the configuration are of
+let revLoading = false;
+
+// loadRev reads the writable items and the configuration again when a frame
+// names another revision of them: a device that was off when the page opened
+// has its controls once it reports.
+async function loadRev(rev) {
+  if (revLoading || rev === loadedRev) return;
+  revLoading = true;
+  try {
+    const [list, tiles] = await Promise.all([fetchJSON("api/items"), fetchJSON("api/config")]);
+    indexItems(list);
+    setGrid("config-grid", tiles.map(tileView));
+    loadedRev = rev;
+  } catch (e) {
+    // The next frame asks again; say it once.
+    if (loadedRev !== undefined) toast(t("toast.itemsFail") + e.message, "err");
+    loadedRev = undefined;
+    return;
+  } finally {
+    revLoading = false;
+  }
+  draw(latest);
 }
 
 // applyLayout brands the page and builds the data sections and their
@@ -162,28 +199,86 @@ function indexItems(list) {
 
 // ---------- SSE ----------
 const STREAM_RETRY_MS = 5000;
+// The server sends a frame every five seconds at least. Without one for this
+// long the connection is dead, though the browser may not say so for minutes:
+// the bridge's computer lost its power or the network.
+const STREAM_SILENCE_MS = 20000;
 let streamLost = false; // the page shows values from before the loss
+let pageBroken = false; // the last frame could not be drawn
+let stream = null;
+let silenceTimer = 0;
+let pageSeen = ""; // the frame's page when this page was loaded
+
+// watchSilence starts the wait for the next frame anew.
+function watchSilence() {
+  clearTimeout(silenceTimer);
+  silenceTimer = setTimeout(() => {
+    stream.close();
+    showLoss();
+    connectSSE();
+  }, STREAM_SILENCE_MS);
+}
+
+function showLoss() {
+  streamDot(false);
+  streamLost = true;
+  renderHeader(latest.health, (latest.snapshot.devices || []).find((d) => d.id === selected));
+}
 
 function connectSSE() {
   const es = new EventSource("api/events");
+  stream = es;
+  watchSilence();
   es.addEventListener("update", (ev) => {
+    if (es !== stream) return;
+    watchSilence();
+    let view;
+    try {
+      view = JSON.parse(ev.data);
+    } catch (e) {
+      console.error("malformed frame", e);
+      return;
+    }
     streamDot(true);
     streamLost = false;
-    try {
-      render(JSON.parse(ev.data));
-    } catch (e) {
-      /* ignore malformed frame */
-    }
+    onFrame(view);
   });
   es.onerror = () => {
-    streamDot(false);
-    streamLost = true;
-    renderHeader(latest.health, (latest.snapshot.devices || []).find((d) => d.id === selected));
+    if (es !== stream) return;
+    showLoss();
     // EventSource reconnects by itself after a lost connection only. An HTTP
     // error closes it for good, such as the 502 of a proxy (Home Assistant's
     // Ingress) while the bridge restarts.
-    if (es.readyState === EventSource.CLOSED) setTimeout(connectSSE, STREAM_RETRY_MS);
+    if (es.readyState === EventSource.CLOSED) {
+      clearTimeout(silenceTimer);
+      setTimeout(connectSSE, STREAM_RETRY_MS);
+    }
   };
+}
+
+// onFrame takes a frame of the stream.
+function onFrame(view) {
+  if (view.now) clockAhead = Date.now() - new Date(view.now).getTime();
+  if (view.page) {
+    pageSeen = pageSeen || view.page;
+    // The bridge was updated: this page's files, layout or texts are old.
+    document.getElementById("update-note").hidden = view.page === pageSeen;
+  }
+  draw(view);
+  loadPage();
+  loadRev(view.rev);
+}
+
+// draw renders view, and says so on the page when it cannot.
+function draw(view) {
+  pageBroken = false;
+  try {
+    render(view);
+  } catch (e) {
+    console.error("cannot draw the page", e);
+    pageBroken = true;
+    renderHeader(latest.health, null);
+  }
 }
 
 // ---------- render ----------
@@ -193,12 +288,17 @@ function render(view) {
     snapshot: view.snapshot || { devices: [] },
   };
   const devices = latest.snapshot.devices || [];
-  // Keep the choice while that device exists; otherwise prefer one that
-  // has reported over one only known to be unreachable.
-  if (!devices.some((d) => d.id === selected)) {
+  // Show the chosen device. Without it, as while a bridge that restarted has
+  // not heard of it yet, prefer one that has reported over one only known to
+  // be unreachable, and come back to the choice: the next write goes to the
+  // device shown.
+  if (devices.some((d) => d.id === wanted)) {
+    selected = wanted;
+  } else if (!devices.some((d) => d.id === selected)) {
     const first = devices.find((d) => !isZeroTime(d.updated_at)) || devices[0];
     selected = first ? first.id : null;
   }
+  if (wanted === null) wanted = selected;
   const dev = devices.find((d) => d.id === selected) || null;
 
   renderHeader(latest.health, dev);
@@ -234,6 +334,11 @@ function renderHeader(h, dev) {
     badge.textContent = t("status.lost");
     return;
   }
+  if (pageBroken) {
+    badge.className = "badge badge-warn";
+    badge.textContent = t("status.broken");
+    return;
+  }
   const tones = { ok: "badge-ok", degraded: "badge-warn", starting: "badge-neutral" };
   badge.className = "badge " + (tones[h.status] || "badge-neutral");
   badge.textContent = h.status ? t("status." + h.status) : "—";
@@ -250,7 +355,7 @@ function renderChips(devices) {
     chip.appendChild(el("span", "dot " + onlineTone(d.online)));
     chip.appendChild(document.createTextNode(d.title && d.title !== d.id ? d.title + " · " + d.id : d.id));
     chip.addEventListener("click", () => {
-      selected = d.id;
+      selected = wanted = d.id;
       storageSet(DEVICE_KEY, d.id);
       render(latest);
     });
@@ -548,7 +653,7 @@ function renderControls(dev) {
   const host = document.getElementById("control-list");
   const values = dev ? currentValues(dev) : dict();
   const mine = dev ? items.filter((it) => !it.device || it.device === dev.id) : [];
-  const sig = (dev ? dev.id : "") + "|" + mine.map((it) => it.key).join(",");
+  const sig = (dev ? dev.id : "") + "|" + JSON.stringify(mine);
   if (sig !== controlSig) {
     controlSig = sig;
     host.innerHTML = "";
@@ -700,6 +805,7 @@ function confirmWrite(it, shown) {
 
 // writeValue posts a single write for the selected device and toasts the result.
 async function writeValue(it, value) {
+  wanted = selected; // whoever operates a device wants to stay with it
   try {
     const res = await fetch("api/write", {
       method: "POST",
@@ -784,7 +890,7 @@ function renderDiag() {
   document.getElementById("diag-record").hidden = !!rec;
   document.getElementById("diag-recording").hidden = !rec;
   if (rec) {
-    const left = Math.max(0, Math.round((new Date(rec.start).getTime() + rec.limit_ms - Date.now()) / 1000));
+    const left = Math.max(0, Math.round((new Date(rec.start).getTime() + rec.limit_ms - bridgeNow()) / 1000));
     document.getElementById("diag-rec-status").textContent =
       tf("diag.recStatus", { changes: rec.changes, marks: rec.marks, left: formatAge(left) });
   }
@@ -1030,8 +1136,12 @@ function isZeroTime(iso) {
   return !iso || iso.startsWith("0001-01-01");
 }
 
+let clockAhead = 0; // how far the browser's clock is ahead of the bridge's, in ms
+
+const bridgeNow = () => Date.now() - clockAhead;
+
 function ageSeconds(iso) {
-  return Math.max(0, (Date.now() - new Date(iso).getTime()) / 1000);
+  return Math.max(0, (bridgeNow() - new Date(iso).getTime()) / 1000);
 }
 
 function formatUptime(sec) {
@@ -1105,7 +1215,9 @@ function streamDot(live) {
 }
 
 // ---------- nav ----------
+let navObserver = null;
 function initNav() {
+  if (navObserver) navObserver.disconnect();
   const navItems = [...document.querySelectorAll(".nav-item")];
   const sections = navItems
     .map((i) => document.getElementById(i.dataset.target))
@@ -1122,4 +1234,5 @@ function initNav() {
     { rootMargin: "-40% 0px -55% 0px" }
   );
   sections.forEach((s) => obs.observe(s));
+  navObserver = obs;
 }

@@ -118,6 +118,8 @@ type Server struct {
 	streams atomic.Int32      // open event streams, see maxStreams
 	logins  refusalLog
 	writes  refusalLog // of AuthorizeWrite
+	frames  refusalLog // state that JSON cannot hold
+	page    string     // see liveView.Page
 
 	reportBusy atomic.Bool // a device report requested over HTTP is being cut
 }
@@ -132,6 +134,7 @@ func New(cfg Options, backend Backend) *Server {
 		cfg.Realm = "bridge"
 	}
 	s := &Server{cfg: cfg, backend: backend, log: log, bundles: buildBundles(cfg.Translations)}
+	s.page = fingerprint(assetsETag, cfg.Layout, language(cfg.Language), s.bundles)
 	s.handler = withBodyDeadline(s.withSecurityHeaders(s.withPeerCheck(s.withHostCheck(s.withAuth(s.withWriteDeadline(s.routes()))))))
 	return s
 }
@@ -520,8 +523,40 @@ func (s *Server) withWriteDeadline(next http.Handler) http.Handler {
 	})
 }
 
+// shutdownGrace is how long requests in work may take when the server stops.
+const shutdownGrace = 5 * time.Second
+
+// runDone is the context key of the Done channel of [Server.Run]'s context.
+type runDone struct{}
+
+// forBridge prepares a request for a call into the bridge that may take long.
+// Its context ends with the request, but when the server stops only after
+// shutdownGrace: a command on its way to the device is not broken off. The
+// response write deadline is lifted until writeJSON sets it anew, so that the
+// answer to a slow call still arrives.
+func (s *Server) forBridge(w http.ResponseWriter, r *http.Request) (context.Context, context.CancelFunc) {
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Time{})
+	stopping, _ := r.Context().Value(runDone{}).(<-chan struct{})
+	ctx, cancel := context.WithCancel(context.WithoutCancel(r.Context()))
+	context.AfterFunc(r.Context(), func() {
+		select {
+		case <-stopping:
+			grace := time.NewTimer(shutdownGrace)
+			defer grace.Stop()
+			select {
+			case <-grace.C:
+			case <-ctx.Done():
+			}
+		default: // the client left
+		}
+		cancel()
+	})
+	return ctx, cancel
+}
+
 // Run binds the socket and serves until ctx is cancelled, then shuts
-// down gracefully. Returns nil on a clean shutdown; a bind failure
+// down gracefully: requests in work have five seconds, and running learn
+// recordings are ended and kept ([diagreport.Store.StopAll]). Returns nil on a clean shutdown; a bind failure
 // surfaces as a non-nil error so the daemon's errgroup tears everything
 // down (a misconfigured port should be loud, not silently ignored).
 //
@@ -547,8 +582,9 @@ func (s *Server) Run(ctx context.Context) error {
 		// handlers (the SSE stream) observe shutdown. Without this,
 		// Shutdown below would always burn its full deadline while a
 		// dashboard tab is connected, since Shutdown waits for active
-		// handlers but never cancels their request contexts.
-		BaseContext: func(net.Listener) context.Context { return ctx },
+		// handlers but never cancels their request contexts. A call into the
+		// bridge gets the grace period all the same, see forBridge.
+		BaseContext: func(net.Listener) context.Context { return context.WithValue(ctx, runDone{}, ctx.Done()) },
 	}
 
 	// Bind synchronously so a failure (port in use, permission denied, …)
@@ -571,6 +607,12 @@ func (s *Server) Run(ctx context.Context) error {
 			slog.String("hint", "a user is set without a password: whoever knows the name gets in with an empty one"))
 	}
 
+	if s.cfg.Reports != nil {
+		// What somebody did at the device for a recording is not to be had
+		// again, and the page has confirmed the notes.
+		defer s.cfg.Reports.StopAll("shutdown")
+	}
+
 	errc := make(chan error, 1)
 	go func() { errc <- srv.Serve(ln) }()
 
@@ -578,7 +620,7 @@ func (s *Server) Run(ctx context.Context) error {
 	case <-ctx.Done():
 		// ctx is cancelled here; derive a non-cancelled child so the graceful
 		// shutdown still gets its full deadline without breaking the chain.
-		shutCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		shutCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownGrace)
 		defer cancel()
 		if err := srv.Shutdown(shutCtx); err != nil {
 			// Deadline expired with connections still active — close them
