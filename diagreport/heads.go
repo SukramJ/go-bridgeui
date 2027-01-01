@@ -65,6 +65,7 @@ func (h *Heads) Run(ctx context.Context, publish func(ctx context.Context, body 
 	}
 	var pending []byte
 	var timer <-chan time.Time
+	level := slog.LevelWarn // of the next failure; the repeats of one are noise
 	for {
 		select {
 		case <-ctx.Done():
@@ -80,10 +81,11 @@ func (h *Heads) Run(ctx context.Context, publish func(ctx context.Context, body 
 		}
 		timer = nil
 		if err := publish(ctx, pending); err != nil {
-			log.Debug("diagreport.head_publish", "err", err)
+			log.Log(ctx, level, "diagreport.head_publish", "err", err)
+			level = slog.LevelDebug
 			timer = time.After(retry)
 			continue
 		}
-		pending = nil
+		pending, level = nil, slog.LevelWarn
 	}
 }

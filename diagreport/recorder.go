@@ -56,6 +56,7 @@ type Recorder struct {
 	r       *Report
 	done    bool
 	final   *Report
+	ready   chan struct{} // closed once final is set
 	dropped int
 	log     logBuffer // r.Log and its size
 	logMax  int       // the bound of log in bytes
@@ -70,11 +71,9 @@ func (s *Store) Begin(kind Kind, b Begin) *Recorder {
 		Schema: SchemaID, Kind: kind, Variant: Full, ID: newID(kind), Bridge: s.bridge,
 		Subject: b.Subject, Model: b.Model, Trigger: b.Trigger, Start: now, Steps: []Step{}, Salt: salt,
 	}
-	if s.opts.Environment != nil {
-		r.Environment = append(r.Environment, s.opts.Environment()...)
-	}
+	r.Environment = append(r.Environment, s.environment()...)
 	r.Environment = append(r.Environment, b.Environment...)
-	rec := &Recorder{s: s, subject: b.Subject, global: b.Global, keepLog: b.KeepLog, r: r, logMax: max(s.maxBytes, 2*DefaultMaxBytes)}
+	rec := &Recorder{s: s, subject: b.Subject, global: b.Global, keepLog: b.KeepLog, r: r, ready: make(chan struct{}), logMax: max(s.maxBytes, 2*DefaultMaxBytes)}
 	if c := s.capture(); c != nil {
 		if b.History > 0 {
 			subject := b.Subject
@@ -170,7 +169,7 @@ func (r *Recorder) Message(m Message) {
 	if m.At.IsZero() {
 		m.At = time.Now()
 	}
-	r.edit(func(rep *Report) { rep.Messages = append(rep.Messages, m) })
+	r.edit(func(rep *Report) { rep.Messages = addBounded(rep, "messages", rep.Messages, m) })
 }
 
 // Finding adds a probe result.
@@ -209,7 +208,7 @@ func (r *Recorder) Change(key, from, to string) {
 	at := time.Now()
 	r.edit(func(rep *Report) {
 		if rep.Recording != nil {
-			rep.Recording.Changes = append(rep.Recording.Changes, Change{At: at, Key: key, From: from, To: to})
+			rep.Recording.Changes = addBounded(rep, "recording.changes", rep.Recording.Changes, Change{At: at, Key: key, From: from, To: to})
 		}
 	})
 }
@@ -219,7 +218,7 @@ func (r *Recorder) Event(key, detail string) {
 	at := time.Now()
 	r.edit(func(rep *Report) {
 		if rep.Recording != nil {
-			rep.Recording.Events = append(rep.Recording.Events, Event{At: at, Key: key, Detail: detail})
+			rep.Recording.Events = addBounded(rep, "recording.events", rep.Recording.Events, Event{At: at, Key: key, Detail: detail})
 		}
 	})
 }
@@ -334,9 +333,9 @@ func (r *Recorder) Finish(err error) *Report {
 	}
 	r.mu.Lock()
 	if r.done {
-		final := r.final
 		r.mu.Unlock()
-		return final.clone()
+		<-r.ready
+		return r.final.clone()
 	}
 	r.done = true
 	rep := r.r
@@ -347,6 +346,7 @@ func (r *Recorder) Finish(err error) *Report {
 	}
 
 	rep.End = r.s.now()
+	rep.steadyTimes()
 	switch {
 	case err == nil:
 		rep.Outcome = OutcomeSucceeded
@@ -370,7 +370,7 @@ func (r *Recorder) Finish(err error) *Report {
 		}
 	}
 	if dropped > 0 {
-		rep.Truncated = append(rep.Truncated, Truncation{Part: "log", Dropped: dropped})
+		rep.addTruncation("log", dropped)
 	}
 	// The log records belong to the capture's rings and to other recorders as
 	// well, attributes and bodies perhaps to the bridge: work on a copy.
@@ -380,7 +380,7 @@ func (r *Recorder) Finish(err error) *Report {
 	}
 	r.s.redactor().boundTexts(rep)
 	r.s.redactor().report(rep)
-	classify(rep, err, r.s.catalog, r.s.opts.Classifiers)
+	r.s.classify(rep, err)
 	for i, e := range rep.Diagnosis.Evidence {
 		rep.Diagnosis.Evidence[i] = r.s.redactor().bounded(e, maxTextBytes)
 	}
@@ -390,12 +390,51 @@ func (r *Recorder) Finish(err error) *Report {
 		rep.Log, rep.Messages, rep.Compact = nil, nil, true
 	}
 	capSize(rep, r.s.maxBytes)
-	r.s.keep(rep)
-
-	r.mu.Lock()
 	r.final = rep
-	r.mu.Unlock()
+	close(r.ready) // before keep, whose OnReport may ask for the report again
+	r.s.keep(rep)
 	return rep.clone()
+}
+
+// steadyTimes puts r's times on the clock of its start, by the monotonic
+// clock: otherwise a clock that is set meanwhile falsifies the duration and
+// the order of a recording. A time without a monotonic part, a device's own,
+// stays.
+func (r *Report) steadyTimes() {
+	steady := func(t *time.Time) { *t = r.Start.Add(t.Sub(r.Start)) }
+	steady(&r.End)
+	for i := range r.Steps {
+		steady(&r.Steps[i].Start)
+	}
+	for i := range r.Messages {
+		steady(&r.Messages[i].At)
+	}
+	if rc := r.Recording; rc != nil {
+		for i := range rc.Changes {
+			steady(&rc.Changes[i].At)
+		}
+		for i := range rc.Events {
+			steady(&rc.Events[i].At)
+		}
+		for i := range rc.Marks {
+			steady(&rc.Marks[i].At)
+		}
+	}
+}
+
+// maxEntries bounds the messages, changes and events of an open report each,
+// so that a value that never rests cannot fill the memory. The oldest go.
+const maxEntries = 10_000
+
+// addBounded appends v to a part of rep, within maxEntries.
+func addBounded[T any](rep *Report, part string, list []T, v T) []T {
+	if len(list) >= maxEntries {
+		var zero T
+		list[0] = zero // release what it holds
+		list = list[1:]
+		rep.addTruncation(part, 1)
+	}
+	return append(list, v)
 }
 
 // describeDefault is a step error's data without a bridge's help: the

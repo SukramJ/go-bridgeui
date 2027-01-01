@@ -5,6 +5,55 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- `Server.Run` ends running learn recordings when it stops and keeps their
+  reports. A recording under way when a bridge was updated or restarted was
+  lost, with the notes the page had confirmed.
+- `Options.RetryBind`: with the port taken, `Server.Run` logs the error and
+  tries again until the port is free, instead of returning. A bridge then goes
+  on without its page.
+- An open page says when the bridge was updated, with a button that reloads it.
+- `GET /api/status` and the event stream carry `now`, `page` and `rev`.
+
+### Changed
+
+- `diagreport.Open` no longer fails: a directory that cannot be used costs a
+  warning, and every report tries it again. It returned an error, and the
+  bridges then kept the reports of that run in memory.
+- Reports that a full disk refused are written once it takes files again, and
+  do not push older files out.
+- Each report is synced to the disk before an older one is removed for it. A
+  power cut could leave the newest one empty. `Recorder.Finish` takes as long as
+  the disk needs for that.
+- The event stream sends at most four frames a second, the last change always.
+- `Backend.Items` and `Backend.Config` are called for every frame.
+- Reading a device for a report is given up after two minutes, the end of a
+  recording's feed after five seconds. Either one blocked the reports until a
+  restart. The context of a `Watch` ends before its stop func is called.
+- An open report keeps the newest 10,000 messages, changes and events each.
+- The first failed publish of a report's head is a warning.
+
+### Fixed
+
+- The page returns to the chosen device when a bridge that restarted reports it
+  again. It stayed on another one, and the next write went there.
+- The page shows "No connection" after 20 s without a frame and connects anew.
+  After a power cut of the bridge it showed old values as live, for as long as
+  the browser took to notice.
+- A device switched on after the page was opened gets its controls without a
+  reload, and a page opened during a restart its layout and texts.
+- A report made while the clock was behind, or beside one from a clock that was
+  ahead, is no longer deleted at once.
+- A panic in `Classifiers`, `Environment`, `Describe` or `OnReport` no longer
+  ends the process or blocks the recordings.
+- A write or a report in work when the server stops has the five seconds it was
+  promised, and one that takes longer than 30 s is answered.
+- A value that is NaN or infinite no longer stops the live view of all devices.
+- Ages follow the bridge's clock, not the browser's.
+- A frame that cannot be drawn is shown as a display error and logged in the
+  browser's console.
+
 ## [0.12.0] - 2026-12-30
 
 ### Added

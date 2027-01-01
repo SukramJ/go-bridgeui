@@ -79,6 +79,7 @@ api.go           JSON handlers, write mapping, SSE stream
 reports.go       diagnostics routes, Onboarding, DeviceReport, DeviceReports
 i18n.go          bundle merge, /i18n handler, LoadTranslations
 notify.go        Notifier, ProblemLog
+testdata/        a stand-in for the browser and the cases of an open page (page_test.go)
 static/          index.html, app.js, theme.js (light/dark, also for a bridge's own pages), app.css, i18n/{en,de}.json
 diagreport/      diagnostic reports: frame, Capture (slog), Redactor, Public, Store, renderings, CommonCatalog
 docs/provenance.md  where the files and facts come from; checked by script/headercheck

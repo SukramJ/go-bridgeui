@@ -7,8 +7,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"log/slog"
+	"math"
 	"net/http"
+	"slices"
+	"strconv"
 	"time"
 )
 
@@ -18,6 +22,15 @@ import (
 type liveView struct {
 	Health   Health   `json:"health"`
 	Snapshot Snapshot `json:"snapshot"`
+	// Now is the bridge's clock: the page computes ages with it, not with the
+	// browser's.
+	Now time.Time `json:"now"`
+	// Page names the files, the layout and the texts the server serves. An
+	// open page that sees it change is of an earlier version.
+	Page string `json:"page"`
+	// Rev changes with GET /api/items and GET /api/config, so that the page
+	// reads them again.
+	Rev string `json:"rev"`
 }
 
 // health returns the backend's health with the server's share filled in:
@@ -47,6 +60,12 @@ func (s *Server) snapshot() Snapshot {
 		if d.Entries == nil {
 			d.Entries = []Entry{}
 		}
+		if slices.ContainsFunc(d.Entries, func(e Entry) bool { return !finite(e.Value) }) {
+			d.Entries = slices.Clone(d.Entries) // the backend's may be shared
+			for j := range d.Entries {
+				d.Entries[j].Value = jsonValue(d.Entries[j].Value)
+			}
+		}
 		for j := range d.Tables {
 			if d.Tables[j].Columns == nil {
 				d.Tables[j].Columns = []Column{}
@@ -58,14 +77,52 @@ func (s *Server) snapshot() Snapshot {
 				if d.Tables[j].Rows[k].Cells == nil {
 					d.Tables[j].Rows[k].Cells = []any{}
 				}
+				if cells := d.Tables[j].Rows[k].Cells; slices.ContainsFunc(cells, func(v any) bool { return !finite(v) }) {
+					cells = slices.Clone(cells)
+					for l := range cells {
+						cells[l] = jsonValue(cells[l])
+					}
+					d.Tables[j].Rows[k].Cells = cells
+				}
 			}
 		}
 	}
 	return snap
 }
 
+// finite reports whether v is no float that JSON cannot hold.
+func finite(v any) bool {
+	switch f := v.(type) {
+	case float64:
+		return !math.IsNaN(f) && !math.IsInf(f, 0)
+	case float32:
+		return finite(float64(f))
+	default:
+		return true
+	}
+}
+
+// jsonValue is v, or its text ("NaN", "+Inf") when JSON cannot hold it: one
+// such value would otherwise cost the page all devices.
+func jsonValue(v any) any {
+	if finite(v) {
+		return v
+	}
+	return fmt.Sprint(v)
+}
+
 func (s *Server) liveView() liveView {
-	return liveView{Health: s.health(), Snapshot: s.snapshot()}
+	return liveView{Health: s.health(), Snapshot: s.snapshot(), Now: time.Now(), Page: s.page, Rev: fingerprint(s.items(), s.config())}
+}
+
+// fingerprint is a short hash of parts as JSON.
+func fingerprint(parts ...any) string {
+	h := fnv.New64a()
+	enc := json.NewEncoder(h)
+	for _, p := range parts {
+		_ = enc.Encode(p) // what cannot be encoded is reported where it is served
+	}
+	return strconv.FormatUint(h.Sum64(), 36)
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
@@ -85,20 +142,28 @@ func (s *Server) handleSnapshot(w http.ResponseWriter, _ *http.Request) {
 	s.writeJSON(w, http.StatusOK, s.snapshot())
 }
 
-func (s *Server) handleItems(w http.ResponseWriter, _ *http.Request) {
-	items := s.backend.Items()
-	if items == nil {
-		items = []Item{}
+// items returns the backend's items, an empty list rather than null.
+func (s *Server) items() []Item {
+	if items := s.backend.Items(); items != nil {
+		return items
 	}
-	s.writeJSON(w, http.StatusOK, items)
+	return []Item{}
+}
+
+// config returns the backend's tiles, an empty list rather than null.
+func (s *Server) config() []Tile {
+	if tiles := s.backend.Config(); tiles != nil {
+		return tiles
+	}
+	return []Tile{}
+}
+
+func (s *Server) handleItems(w http.ResponseWriter, _ *http.Request) {
+	s.writeJSON(w, http.StatusOK, s.items())
 }
 
 func (s *Server) handleConfig(w http.ResponseWriter, _ *http.Request) {
-	tiles := s.backend.Config()
-	if tiles == nil {
-		tiles = []Tile{}
-	}
-	s.writeJSON(w, http.StatusOK, tiles)
+	s.writeJSON(w, http.StatusOK, s.config())
 }
 
 // uiView is the GET /api/ui payload: what the SPA needs before anything
@@ -144,7 +209,9 @@ func (s *Server) handleWrite(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	err := s.backend.Write(r.Context(), req.Device, req.Key, value)
+	ctx, cancel := s.forBridge(w, r)
+	defer cancel()
+	err := s.backend.Write(ctx, req.Device, req.Key, value) //nolint:contextcheck // forBridge derives it from the request, without its end
 	switch {
 	case err == nil:
 		s.log.Info("web.write_ok",
@@ -179,6 +246,11 @@ func (s *Server) handleWrite(w http.ResponseWriter, r *http.Request) {
 // tests can shorten it.
 var sseWriteTimeout = 15 * time.Second
 
+// minFrameGap is the least time between two frames of a stream: each one
+// renders the whole state, and a bridge may signal every single value. A var,
+// not a const, so tests can shorten it.
+var minFrameGap = 250 * time.Millisecond
+
 // maxStreams bounds the event streams that are open at the same time: each
 // one renders the whole state on every change. It is far above what the open
 // pages of a home need, because a client that vanished holds its stream until
@@ -210,10 +282,14 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 	ticker := time.NewTicker(5 * time.Second)
 	defer ticker.Stop()
 
+	var last time.Time       // the last frame
+	var due <-chan time.Time // set while a change waits for its frame
 	rc := http.NewResponseController(w)
 	send := func() bool {
+		last = time.Now()
 		payload, err := json.Marshal(s.liveView())
 		if err != nil {
+			s.frames.add(s.log, "web.frame_encode_failed", r.RemoteAddr, last, slog.String("err", err.Error()))
 			return false
 		}
 		// Refresh the write deadline per frame (best-effort — not every
@@ -238,6 +314,11 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 		case <-r.Context().Done():
 			return
 		case <-changes:
+			if due == nil {
+				due = time.After(minFrameGap - time.Since(last))
+			}
+		case <-due:
+			due = nil
 			if !send() {
 				return
 			}
@@ -281,6 +362,8 @@ func normaliseValue(v any) (value string, ok bool) {
 // [Server.withWriteDeadline] expiring) can no longer be turned into an
 // error response — it is logged instead of being silently discarded.
 func (s *Server) writeJSON(w http.ResponseWriter, status int, v any) {
+	// Anew, since [Server.forBridge] lifted the one of the request.
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(writeDeadline))
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(status)
 	if err := json.NewEncoder(w).Encode(v); err != nil {

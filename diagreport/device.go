@@ -129,7 +129,8 @@ type Recording struct {
 	IntervalMS int64 `json:"interval_ms,omitempty"`
 	// LimitMS is the recording's time limit.
 	LimitMS int64 `json:"limit_ms"`
-	// Stopped is why the recording ended: "user", "limit", "offline".
+	// Stopped is why the recording ended: "user", "limit", "offline",
+	// "shutdown".
 	Stopped string `json:"stopped,omitempty"`
 }
 

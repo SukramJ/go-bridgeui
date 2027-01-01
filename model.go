@@ -131,7 +131,8 @@ type Entry struct {
 	// Name is an i18n key, or the text itself.
 	Name string `json:"name,omitempty"`
 	Unit string `json:"unit,omitempty"`
-	// Value is a number, string or bool; a select item's value is its
+	// Value is a number, string or bool (a NaN or an infinity is shown as
+	// text); a select item's value is its
 	// [Option.Value].
 	Value any `json:"value"`
 	// Text is an i18n key (or text) shown instead of Value on the page;

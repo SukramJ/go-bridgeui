@@ -136,11 +136,15 @@ func (c Catalog) merged() Catalog {
 type Classifier func(r *Report, err error) (code Code, evidence []string, ok bool)
 
 // classify runs the classifiers, then the built-in rules, and fills
-// r.Diagnosis from catalog.
-func classify(r *Report, err error, catalog Catalog, cs []Classifier) {
-	code, evidence := Code(""), []string(nil)
-	for _, c := range cs {
-		if k, ev, ok := c(r, err); ok {
+// r.Diagnosis from the catalog.
+func (s *Store) classify(r *Report, err error) {
+	code, evidence, catalog := Code(""), []string(nil), s.catalog
+	for _, c := range s.opts.Classifiers {
+		var k Code
+		var ev []string
+		var ok bool
+		s.guarded("Classifiers", func() { k, ev, ok = c(r, err) })
+		if ok {
 			code, evidence = k, ev
 			break
 		}

@@ -60,6 +60,12 @@
 
         <div id="toast" class="toast" hidden></div>
 
+        <!-- Shown when the bridge was updated while the page is open -->
+        <div id="update-note" class="update-note" role="status" hidden>
+          <span data-i18n="update.note">The bridge was updated. Reload the page to use the new version.</span>
+          <button class="btn" type="button" id="update-reload" data-i18n="update.reload">Reload</button>
+        </div>
+
         <!-- Status / Health -->
         <section id="sec-status" class="section">
           <h2 class="section-title" data-i18n="section.status">Status &amp; Health</h2>

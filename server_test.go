@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -588,6 +589,58 @@ func TestRunReturnsBindErrorWithoutLoggingListening(t *testing.T) {
 	}
 }
 
+// With RetryBind a taken port costs the page only as long as it is taken.
+func TestRunWaitsForATakenPort(t *testing.T) {
+	old := bindPause
+	bindPause = 5 * time.Millisecond
+	t.Cleanup(func() { bindPause = old })
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := ln.Addr().String()
+	logged := &lockedBuffer{}
+	srv := New(Options{Bind: addr, RetryBind: true, Logger: slog.New(slog.NewTextHandler(logged, nil))}, &fakeBackend{})
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() { done <- srv.Run(ctx) }()
+	time.Sleep(50 * time.Millisecond)
+	select {
+	case err := <-done:
+		t.Fatalf("Run ended: %v", err)
+	default:
+	}
+	_ = ln.Close()
+	for i := 0; !strings.Contains(logged.String(), "web.listening"); i++ {
+		if i > 400 {
+			t.Fatal("no page after the port was free again")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Errorf("Run = %v", err)
+	}
+	if n := strings.Count(logged.String(), "web.listen_failed"); n != 1 {
+		t.Errorf("the same failure was logged %d times, want once", n)
+	}
+}
+
+// A stop while the port is taken is a clean one.
+func TestRunStopsWhileThePortIsTaken(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = ln.Close() }()
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Millisecond)
+	defer cancel()
+	srv := New(Options{Bind: ln.Addr().String(), RetryBind: true, Logger: slog.New(slog.DiscardHandler)}, &fakeBackend{})
+	if err := srv.Run(ctx); err != nil {
+		t.Errorf("Run = %v", err)
+	}
+}
+
 // TestWriteDeadlineDisconnectsStalledReaderOnNormalRoute proves that a
 // client which issues a normal (non-SSE) GET request and then never
 // reads the response cannot pin the handler goroutine forever: once the
@@ -734,6 +787,9 @@ func TestSSEStalledClientUnblocksViaWriteDeadline(t *testing.T) {
 		changes:  make(chan struct{}),
 		onCancel: func() { close(handlerDone) },
 	}
+	gap := minFrameGap
+	minFrameGap = 0 // as many frames as it takes to fill the buffers
+	defer func() { minFrameGap = gap }()
 	ts := newTestServer(Options{}, fb)
 	defer ts.Close()
 
@@ -911,4 +967,22 @@ func TestAssetsRevalidate(t *testing.T) {
 	if res2.StatusCode != http.StatusNotModified {
 		t.Errorf("conditional GET status = %d, want 304", res2.StatusCode)
 	}
+}
+
+// lockedBuffer is a log two goroutines may use.
+type lockedBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (l *lockedBuffer) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *lockedBuffer) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.String()
 }

@@ -345,6 +345,14 @@ html, body {
 
 .empty { color: var(--text-soft); font-style: italic; padding: 6px 2px; }
 
+/* ---------- update note ---------- */
+.update-note {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;
+  margin-bottom: 16px; padding: 12px 16px; border: 1px solid var(--warn); border-radius: 10px;
+  background: color-mix(in srgb, var(--warn) 12%, var(--card));
+}
+.update-note[hidden] { display: none; }
+
 /* ---------- toast ---------- */
 .toast {
   position: fixed;
