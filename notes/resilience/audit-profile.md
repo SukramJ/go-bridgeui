@@ -128,7 +128,7 @@ No check runs the server for hours or counts what stays behind.
 | Of report heads only the newest is published, and none at start | `Heads` in `diagreport/heads.go` |
 | A device report over MQTT that arrives while one runs is dropped with a warning | `DeviceReports` in `reports.go` |
 | No write time limit for the whole server, since it would end the event stream | `Run` in `server.go` |
-| A failed bind ends `Run`, so that a wrong port is noticed | `Run` in `server.go` |
+| A failed bind ends `Run`, so that a wrong port is noticed; with `Options.RetryBind` it is logged as an error and tried again | `Run` in `server.go` |
 
 ## Slices
 

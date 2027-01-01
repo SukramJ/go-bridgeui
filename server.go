@@ -102,6 +102,12 @@ type Options struct {
 	// Onboarding adds the device actions of the diagnostics page: a
 	// device profile and a learn recording. It needs Reports.
 	Onboarding Onboarding
+	// RetryBind makes Run go on when Bind cannot be listened on, because
+	// another program holds the port for example: it logs the error and
+	// tries again after 1 s, 2 s, … at most 30 s, until its context ends. The
+	// page is then missing, and the bridge works. Without it Run returns
+	// the error.
+	RetryBind bool
 	// Translations extend and override the built-in bundles, per language
 	// ("en", "de"): the bridge's section, group, tile and status labels.
 	// [LoadTranslations] reads them from embedded JSON files.
@@ -554,11 +560,43 @@ func (s *Server) forBridge(w http.ResponseWriter, r *http.Request) (context.Cont
 	return ctx, cancel
 }
 
+// bindPause is the first pause of a repeated bind, bindPauseMax the longest.
+var (
+	bindPause    = time.Second
+	bindPauseMax = 30 * time.Second
+)
+
+// listen binds the socket, again and again with Options.RetryBind. The first
+// failure and every other kind of it are errors in the log, the repeats in
+// between are not.
+func (s *Server) listen(ctx context.Context) (net.Listener, error) {
+	var lc net.ListenConfig
+	last := ""
+	for pause := bindPause; ; pause = min(2*pause, bindPauseMax) {
+		ln, err := lc.Listen(ctx, "tcp", s.cfg.Bind)
+		if err == nil || !s.cfg.RetryBind || ctx.Err() != nil {
+			return ln, err
+		}
+		level := slog.LevelDebug
+		if text := err.Error(); text != last {
+			level, last = slog.LevelError, text
+		}
+		s.log.Log(ctx, level, "web.listen_failed", slog.String("bind", s.cfg.Bind), slog.String("err", err.Error()),
+			slog.String("effect", "no web page; the bridge goes on and tries again"))
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(pause):
+		}
+	}
+}
+
 // Run binds the socket and serves until ctx is cancelled, then shuts
 // down gracefully: requests in work have five seconds, and running learn
 // recordings are ended and kept ([diagreport.Store.StopAll]). Returns nil on a clean shutdown; a bind failure
 // surfaces as a non-nil error so the daemon's errgroup tears everything
-// down (a misconfigured port should be loud, not silently ignored).
+// down (a misconfigured port should be loud, not silently ignored), unless
+// [Options.RetryBind] is set.
 //
 // It logs a warning when the page is open to the network without
 // credentials, and when a user has no password.
@@ -592,9 +630,11 @@ func (s *Server) Run(ctx context.Context) error {
 	// listening — logging "web.listening" ahead of a successful bind
 	// would claim readiness that was never achieved. A ListenConfig (vs.
 	// the package-level net.Listen) ties the bind syscall to ctx too.
-	var lc net.ListenConfig
-	ln, err := lc.Listen(ctx, "tcp", s.cfg.Bind)
+	ln, err := s.listen(ctx)
 	if err != nil {
+		if ctx.Err() != nil {
+			return nil
+		}
 		return fmt.Errorf("web: listen on %s: %w", s.cfg.Bind, err)
 	}
 

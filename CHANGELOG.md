@@ -10,6 +10,9 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `Server.Run` ends running learn recordings when it stops and keeps their
   reports. A recording under way when a bridge was updated or restarted was
   lost, with the notes the page had confirmed.
+- `Options.RetryBind`: with the port taken, `Server.Run` logs the error and
+  tries again until the port is free, instead of returning. A bridge then goes
+  on without its page.
 - An open page says when the bridge was updated, with a button that reloads it.
 - `GET /api/status` and the event stream carry `now`, `page` and `rev`.
 
